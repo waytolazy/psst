@@ -119,6 +119,8 @@ pub fn install(ctx: &egui::Context, settings: &Settings) {
         style.spacing.button_padding = egui::vec2(6.0, 3.0);
         style.spacing.interact_size.y = s + 8.0;
         style.url_in_tooltip = true;
+        // The mouse wheel scrolls horizontal-only areas (the tab strip) too.
+        style.always_scroll_the_only_direction = true;
     });
 }
 

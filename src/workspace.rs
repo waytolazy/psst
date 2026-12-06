@@ -359,30 +359,23 @@ impl Workspace {
         }
     }
 
-    /// Open a new tab holding `panes` (1 to 4) in a grid: 2 side by side,
-    /// 3 = one left + two stacked right, 4 = 2×2. Returns the pane ids.
+    /// Open a new tab holding `panes` in a balanced grid of columns (see
+    /// [`crate::agents::column_counts`]); every pane gets an equal share.
+    /// Panes are placed column by column. Returns the pane ids.
     pub fn add_grid_tab(&mut self, panes: Vec<Box<dyn PaneView>>, title: Option<String>) -> Vec<PaneId> {
         let ids: Vec<PaneId> = panes.into_iter().map(|p| self.alloc(p)).collect();
-        let leaf = |i: usize| Box::new(Node::Leaf(ids[i]));
-        let split = |dir, a, b| Box::new(Node::Split { dir, ratio: 0.5, a, b });
-        let root = match ids.len() {
-            0 => return ids,
-            1 => *leaf(0),
-            2 => *split(SplitDir::Horizontal, leaf(0), leaf(1)),
-            3 => *split(SplitDir::Horizontal, leaf(0), split(SplitDir::Vertical, leaf(1), leaf(2))),
-            _ => {
-                // More than four: extra panes stack under the last column.
-                let mut right = leaf(ids.len() - 1);
-                for i in (3..ids.len() - 1).rev() {
-                    right = split(SplitDir::Vertical, leaf(i), right);
-                }
-                *split(
-                    SplitDir::Horizontal,
-                    split(SplitDir::Vertical, leaf(0), leaf(1)),
-                    split(SplitDir::Vertical, leaf(2), right),
-                )
-            }
-        };
+        if ids.is_empty() {
+            return ids;
+        }
+        let mut next = ids.iter().copied();
+        let columns: Vec<Node> = crate::agents::column_counts(ids.len())
+            .into_iter()
+            .map(|rows| {
+                let cells: Vec<Node> = next.by_ref().take(rows).map(Node::Leaf).collect();
+                even_chain(SplitDir::Vertical, cells)
+            })
+            .collect();
+        let root = even_chain(SplitDir::Horizontal, columns);
         let at = if self.tabs.is_empty() { 0 } else { self.active_tab + 1 };
         self.tabs.insert(at, Tab { root, active: ids[0], zoomed: None, title });
         self.active_tab = at;
@@ -598,6 +591,22 @@ impl Workspace {
     }
 }
 
+/// Chain `nodes` with splits in `dir` so each gets an equal share: the first
+/// takes 1/k of the space and the rest is split the same way.
+fn even_chain(dir: SplitDir, mut nodes: Vec<Node>) -> Node {
+    let k = nodes.len();
+    if k <= 1 {
+        return nodes.pop().unwrap_or(Node::Leaf(0));
+    }
+    let first = nodes.remove(0);
+    Node::Split {
+        dir,
+        ratio: 1.0 / k as f32,
+        a: Box::new(first),
+        b: Box::new(even_chain(dir, nodes)),
+    }
+}
+
 fn layout_leaf(id: PaneId, rect: Rect, out: &mut Vec<(PaneId, Rect)>) {
     out.push((id, rect));
 }
@@ -722,7 +731,13 @@ mod tests {
     #[test]
     fn grid_tabs() {
         let mut w = Workspace::new();
-        let expected = ["x", "row(x,x)", "row(x,col(x,x))", "row(col(x,x),col(x,x))", "row(col(x,x),col(x,col(x,x)))"];
+        let expected = [
+            "x",
+            "row(x,x)",
+            "row(col(x,x),x)",
+            "row(col(x,x),col(x,x))",
+            "row(col(x,x),row(col(x,x),x))",
+        ];
         for (i, want) in expected.iter().enumerate() {
             let n = i as u32 + 1;
             let ids = w.add_grid_tab(dummies(n), Some(format!("G{n}")));
@@ -735,6 +750,40 @@ mod tests {
         }
         assert!(w.add_grid_tab(Vec::new(), None).is_empty());
         assert_eq!(w.tabs.len(), 5);
+    }
+
+    /// Area share of every leaf, in reading order.
+    fn shares(n: &Node, f: f32, out: &mut Vec<f32>) {
+        match n {
+            Node::Leaf(_) => out.push(f),
+            Node::Split { ratio, a, b, .. } => {
+                shares(a, f * ratio, out);
+                shares(b, f * (1.0 - ratio), out);
+            }
+        }
+    }
+
+    #[test]
+    fn grid_panes_get_equal_space() {
+        for n in [4u32, 9, 16] {
+            let mut w = Workspace::new();
+            w.add_grid_tab(dummies(n), None);
+            let mut s = Vec::new();
+            shares(&w.tabs[0].root, 1.0, &mut s);
+            assert_eq!(s.len(), n as usize);
+            for v in s {
+                assert!((v - 1.0 / n as f32).abs() < 1e-5, "{n} panes: {v}");
+            }
+        }
+        // Uneven grids: equal columns, equal rows within a column.
+        let mut w = Workspace::new();
+        w.add_grid_tab(dummies(10), None); // columns of 3, 3, 2, 2
+        let mut s = Vec::new();
+        shares(&w.tabs[0].root, 1.0, &mut s);
+        let want = [1.0 / 12.0; 6].into_iter().chain([1.0 / 8.0; 4]);
+        for (got, want) in s.into_iter().zip(want) {
+            assert!((got - want).abs() < 1e-5, "{got} vs {want}");
+        }
     }
 
     #[test]

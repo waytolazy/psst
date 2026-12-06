@@ -13,14 +13,14 @@ use crate::settings::Settings;
 use crate::settings_ui::{SettingsWindow, ThemeStore};
 use crate::shell::{self, ShellProfile};
 use crate::spaces::{self, SpaceState, SpacesFile};
-use crate::agents::{self, LaunchRequest, Launcher, LauncherOutcome};
+use crate::agents::{self, Agent, Arrangement, LaunchRequest, Launcher};
 use crate::term::{SpawnExtras, TerminalPane};
 use crate::workspace::TabLabel;
 use crate::theme::Theme;
 use crate::workspace::{PaneId, Workspace};
 use egui::{Align, Color32, Key, Layout, Modifiers, RichText, Sense, Stroke, Vec2};
 use egui_phosphor::regular as icon;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,17 @@ enum Confirm {
     Quit,
 }
 
+/// One agent tab of a "one tab each" launch, not spawned yet.
+struct PendingAgentTab {
+    space: usize,
+    agent: Agent,
+    command: String,
+    cwd: PathBuf,
+    /// 1-based position in the batch.
+    index: usize,
+    count: usize,
+}
+
 struct BgImage {
     key: (PathBuf, u32),
     tex: Option<egui::TextureHandle>,
@@ -76,12 +87,12 @@ pub struct BenchLabApp {
     /// "+" → Editor: name of the file to create (relative to the root).
     new_file_prompt: Option<String>,
     launcher: Launcher,
-    launcher_open: bool,
-    /// The click that opened the launcher must not count as a click outside it.
-    launcher_just_opened: bool,
-    /// Where the "+" button was drawn (the launcher anchors to it).
-    plus_rect: egui::Rect,
-    plus_popup_id: egui::Id,
+    /// Agent tabs waiting to be spawned (a few per frame).
+    spawn_queue: VecDeque<PendingAgentTab>,
+    /// First tab of the batch being spawned (focused when the batch is done).
+    spawn_first: Option<(usize, PaneId)>,
+    /// (space, active tab, tab count) last drawn: reveal the active tab on change.
+    last_tab_key: Option<(usize, usize, usize)>,
     profiles: Vec<ShellProfile>,
     dev_servers_seen: HashSet<String>,
     bg: Option<BgImage>,
@@ -194,10 +205,9 @@ impl BenchLabApp {
             preview_prompt: None,
             new_file_prompt: None,
             launcher: Launcher::default(),
-            launcher_open: false,
-            launcher_just_opened: false,
-            plus_rect: egui::Rect::NOTHING,
-            plus_popup_id: egui::Id::NULL,
+            spawn_queue: VecDeque::new(),
+            spawn_first: None,
+            last_tab_key: None,
             profiles,
             dev_servers_seen: HashSet::new(),
             bg: None,
@@ -539,7 +549,7 @@ impl BenchLabApp {
                 self.apply_theme(egui_ctx);
                 self.persist_settings();
             }
-            AppAction::LaunchAgents => self.open_launcher(),
+            AppAction::LaunchAgents => self.open_launcher(egui_ctx),
             AppAction::NewBlocksTerminal => {
                 self.new_terminal_tab(egui_ctx, SpawnExtras { input_bar: Some(true), ..Default::default() })
             }
@@ -745,7 +755,7 @@ impl BenchLabApp {
             || self.rename_space.is_some()
             || self.preview_prompt.is_some()
             || self.new_file_prompt.is_some()
-            || self.launcher_open
+            || self.launcher.open
         {
             return;
         }
@@ -843,6 +853,10 @@ impl BenchLabApp {
                 zoom(ctx, 0.0);
             }
         }
+        // Agent launcher: Cmd+Shift+L / Ctrl+Shift+L.
+        if act(Modifiers::COMMAND | Modifiers::SHIFT, Key::L) {
+            actions.push(AppAction::LaunchAgents);
+        }
         if act(Modifiers::COMMAND, Key::Comma) {
             actions.push(AppAction::OpenSettings);
         }
@@ -883,18 +897,24 @@ impl BenchLabApp {
         let mut select = None;
         let mut close = None;
         let mut moved = None;
+        // Scroll the active tab into view whenever it changes (with 50 tabs it
+        // is usually off-screen).
+        let key = (self.active_space, self.space().ws.active_tab, self.space().ws.tabs.len());
+        let reveal = self.last_tab_key != Some(key);
+        self.last_tab_key = Some(key);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let ws = &self.space().ws;
+            let compact = ws.tabs.len() > 8;
             egui::ScrollArea::horizontal()
-                .max_width((ui.available_width() - 150.0).max(80.0))
+                .max_width((ui.available_width() - 190.0).max(80.0))
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         for i in 0..ws.tabs.len() {
                             let label = ws.tab_title(i);
                             let active = i == ws.active_tab;
-                            let r = tab_button(ui, &t, &label, active, i);
+                            let r = tab_button(ui, &t, &label, active, i, compact, active && reveal);
                             if r.clicked {
                                 select = Some(i);
                             }
@@ -907,14 +927,36 @@ impl BenchLabApp {
                         }
                     });
                 });
-            let plus = icon_button(ui, &t, icon::PLUS, "New tab");
-            self.plus_rect = plus.rect;
-            self.plus_popup_id = egui::Popup::default_response_id(&plus);
-            if plus.clicked() && self.launcher_open {
-                // Clicking "+" while the launcher is up just closes it.
-                self.launcher_open = false;
-                egui::Popup::close_all(ui.ctx());
+            // With many tabs, a list of all of them (the strip only shows some).
+            let n_tabs = self.space().ws.tabs.len();
+            if n_tabs > 6 {
+                let label = RichText::new(format!("{} {n_tabs}", icon::CARET_DOWN)).size(12.0).color(t.text_dim.0);
+                let all = ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(36.0, 24.0))).on_hover_text("All tabs");
+                egui::Popup::menu(&all).show(|ui| {
+                    ui.set_width(240.0);
+                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                        let ws = &self.spaces[self.active_space].ws;
+                        for i in 0..ws.tabs.len() {
+                            let label = ws.tab_title(i);
+                            let mut text = format!("{}  {}", label.icon, label.title);
+                            if label.attention {
+                                text.push_str("  •");
+                            }
+                            let active = i == ws.active_tab;
+                            let color = if active { t.text.0 } else { t.text_dim.0 };
+                            let r = ui.add(
+                                egui::Button::new(RichText::new(text).color(color))
+                                    .selected(active)
+                                    .min_size(Vec2::new(ui.available_width(), 22.0)),
+                            );
+                            if r.clicked() {
+                                select = Some(i);
+                            }
+                        }
+                    });
+                });
             }
+            let plus = icon_button(ui, &t, icon::PLUS, "New tab");
             egui::Popup::menu(&plus).show(|ui| self.new_tab_menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, &t, icon::GEAR_SIX, "Settings").clicked() {
@@ -967,8 +1009,9 @@ impl BenchLabApp {
         if item(ui, icon::ROWS, "Blocks", "").on_hover_text("Terminal with the editor-like command input").clicked() {
             self.new_terminal_tab(ui.ctx(), SpawnExtras { input_bar: Some(true), ..Default::default() });
         }
-        if item(ui, icon::ROBOT, "Agents", icon::CARET_RIGHT).on_hover_text("Launch coding agents in a split grid").clicked() {
-            self.open_launcher();
+        let agents_hint = shortcut_label(Modifiers::COMMAND | Modifiers::SHIFT, "L");
+        if item(ui, icon::ROBOT, "Agents…", &agents_hint).on_hover_text("Launch 1–50 coding agents").clicked() {
+            self.open_launcher(ui.ctx());
         }
         if item(ui, icon::DETECTIVE, "Privacy", "").on_hover_text("No shell history, not saved in spaces").clicked() {
             self.new_terminal_tab(ui.ctx(), SpawnExtras { private: true, ..Default::default() });
@@ -995,10 +1038,8 @@ impl BenchLabApp {
         }
     }
 
-    fn open_launcher(&mut self) {
-        self.launcher.open(&self.settings);
-        self.launcher_open = true;
-        self.launcher_just_opened = true;
+    fn open_launcher(&mut self, egui_ctx: &egui::Context) {
+        self.launcher.show(&self.settings, egui_ctx);
     }
 
     /// New terminal tab with extra options (privacy, input bar).
@@ -1013,68 +1054,92 @@ impl BenchLabApp {
         }
     }
 
-    /// Open a tab split into `instances` terminals, each running the agent's
-    /// start command.
+    /// Start the agents of a launch request: a grid tab right away (at most
+    /// 16 panes), or one tab per agent through the spawn queue.
     fn launch_agents(&mut self, egui_ctx: &egui::Context, req: &LaunchRequest) {
         let cwd = self.active_terminal_cwd().unwrap_or_else(|| self.root().to_path_buf());
-        let prof = self.profile(None);
-        let mut panes: Vec<Box<dyn PaneView>> = Vec::new();
-        let mut error = None;
-        for _ in 0..req.instances.clamp(1, agents::MAX_INSTANCES) {
-            match TerminalPane::spawn_with(&prof, Some(&cwd), Some(&req.command), &SpawnExtras::default(), &self.settings, egui_ctx) {
-                Ok(term) => panes.push(Box::new(term)),
-                Err(e) => error = Some(e),
+        let count = req.count.clamp(1, agents::MAX_INSTANCES);
+        match req.arrangement.effective(count) {
+            Arrangement::Grid => {
+                let prof = self.profile(None);
+                let mut panes: Vec<Box<dyn PaneView>> = Vec::new();
+                let mut error = None;
+                for _ in 0..count {
+                    match TerminalPane::spawn_with(&prof, Some(&cwd), Some(&req.command), &SpawnExtras::default(), &self.settings, egui_ctx) {
+                        Ok(term) => panes.push(Box::new(term)),
+                        Err(e) => error = Some(e),
+                    }
+                }
+                if let Some(e) = error {
+                    self.notify(NotifyKind::Error, format!("Could not start {}: {e:#}", prof.name));
+                }
+                if !panes.is_empty() {
+                    let title = agents::group_title(&req.agent, panes.len());
+                    self.space_mut().ws.add_grid_tab(panes, Some(title));
+                }
             }
-        }
-        if let Some(e) = error {
-            self.notify(NotifyKind::Error, format!("Could not start {}: {e:#}", prof.name));
-        }
-        if !panes.is_empty() {
-            let title = agents::group_title(&req.agent, panes.len());
-            self.space_mut().ws.add_grid_tab(panes, Some(title));
+            Arrangement::Tabs => {
+                if count > 1 {
+                    self.notify(NotifyKind::Info, format!("Launching {count} × {}…", req.agent.label));
+                }
+                let space = self.active_space;
+                self.spawn_queue.extend((1..=count).map(|index| PendingAgentTab {
+                    space,
+                    agent: req.agent,
+                    command: req.command.clone(),
+                    cwd: cwd.clone(),
+                    index,
+                    count,
+                }));
+            }
         }
     }
 
-    /// Draw the agent launcher popover under the "+" button.
-    fn launcher_ui(&mut self, ctx: &egui::Context) {
-        if !self.launcher_open {
-            return;
+    /// Spawn a few queued agent tabs per frame so launching 50 never freezes
+    /// the UI. Tabs open in order right after each other; the first one is
+    /// focused when the batch is done.
+    fn drain_spawn_queue(&mut self, egui_ctx: &egui::Context) {
+        const PER_FRAME: usize = 3;
+        for _ in 0..PER_FRAME {
+            let Some(job) = self.spawn_queue.pop_front() else { return };
+            if job.space >= self.spaces.len() {
+                continue; // its space was closed meanwhile
+            }
+            let prof = self.profile(None);
+            match TerminalPane::spawn_with(&prof, Some(&job.cwd), Some(&job.command), &SpawnExtras::default(), &self.settings, egui_ctx) {
+                Ok(term) => {
+                    let ws = &mut self.spaces[job.space].ws;
+                    let id = ws.add_tab(Box::new(term));
+                    if let Some(ti) = ws.tab_of(id) {
+                        ws.tabs[ti].title = Some(agents::tab_title(&job.agent, job.index, job.count));
+                    }
+                    if job.index == 1 {
+                        self.spawn_first = Some((job.space, id));
+                    }
+                }
+                Err(e) => self.notify(NotifyKind::Error, format!("Could not start {} {}: {e:#}", job.agent.label, job.index)),
+            }
+            if job.index == job.count {
+                if let Some((space, id)) = self.spawn_first.take() {
+                    if space == self.active_space {
+                        self.spaces[space].ws.focus(id);
+                    }
+                }
+            }
         }
+        egui_ctx.request_repaint();
+    }
+
+    /// Draw the agent launcher dialog.
+    fn launcher_ui(&mut self, ctx: &egui::Context) {
         let t = self.theme.clone();
         let mut changed = false;
-        let mut outcome = LauncherOutcome::None;
-        let area = egui::Area::new(egui::Id::unique("agent-launcher"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(self.plus_rect.left_bottom() + Vec2::new(0.0, 6.0))
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(t.panel.0)
-                    .stroke(Stroke::new(1.0, t.border.0))
-                    .corner_radius(12)
-                    .inner_margin(10)
-                    .show(ui, |ui| outcome = self.launcher.ui(ui, &t, &mut self.settings, &mut changed));
-            });
+        let request = self.launcher.ui(ctx, &t, &mut self.settings, &mut changed);
         if changed {
             self.persist_settings();
         }
-        let just_opened = std::mem::take(&mut self.launcher_just_opened);
-        if !just_opened
-            && area.response.clicked_elsewhere()
-            && !self.plus_rect.contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default())
-        {
-            outcome = LauncherOutcome::Close;
-        }
-        match outcome {
-            LauncherOutcome::None => {}
-            LauncherOutcome::Close => self.launcher_open = false,
-            LauncherOutcome::Back => {
-                self.launcher_open = false;
-                egui::Popup::open_id(ctx, self.plus_popup_id);
-            }
-            LauncherOutcome::Launch(req) => {
-                self.launcher_open = false;
-                self.launch_agents(ctx, &req);
-            }
+        if let Some(req) = request {
+            self.launch_agents(ctx, &req);
         }
     }
 
@@ -1478,13 +1543,27 @@ struct TabResp {
 #[derive(Clone, Copy)]
 struct TabDrag(usize);
 
-fn tab_button(ui: &mut egui::Ui, t: &Theme, tab: &TabLabel, active: bool, index: usize) -> TabResp {
+/// One tab in the strip. `compact`: many tabs, so they're narrower.
+/// `reveal`: scroll this tab into view.
+fn tab_button(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    tab: &TabLabel,
+    active: bool,
+    index: usize,
+    compact: bool,
+    reveal: bool,
+) -> TabResp {
     let font = egui::FontId::proportional(12.5);
     let (ic, title, dirty) = (tab.icon, tab.title.as_str(), tab.dirty);
     let label = if ic.is_empty() { title.to_string() } else { format!("{ic}  {title}") };
     let galley = ui.painter().layout_no_wrap(label, font, if active { t.text.0 } else { t.text_dim.0 });
-    let w = (galley.size().x + 40.0).clamp(90.0, 240.0);
+    let (min_w, max_w) = if compact { (72.0, 160.0) } else { (90.0, 240.0) };
+    let w = (galley.size().x + 40.0).clamp(min_w, max_w);
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click_and_drag());
+    if reveal {
+        resp.scroll_to_me(Some(Align::Center));
+    }
     let hovered = resp.hovered();
     if active || hovered {
         ui.painter().rect_filled(rect, 5.0, if active { t.surface_active.0 } else { t.surface.0 });
@@ -1537,6 +1616,9 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, ic: &str, tip: &str) -> egui::Respo
 impl eframe::App for BenchLabApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.lsp.poll();
+        if !self.spawn_queue.is_empty() {
+            self.drain_spawn_queue(ctx);
+        }
         // Explorer background results (renames, watcher events) are processed
         // even while the sidebar shows something else.
         self.explorer.poll(ctx, &self.settings, &mut self.cmds);

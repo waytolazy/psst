@@ -18,7 +18,11 @@ fully off, with crisp white and gray text.
 ## Features
 
 **New tab menu (+)**: Terminal, Blocks, **Agents**, Privacy, Editor, Preview, Git Graph
-- **Agents:** pick Claude, Codex, Gemini, Pi, OpenCode or Grok and 1–4 instances. BenchLab opens one tab ("Claude × 2", "Pi × 4") split into a grid, with the agent running in every pane. Start commands are editable and remembered (aliases and flags work).
+- **Agents** (⌘⇧L / Ctrl+Shift+L): launch **1 to 50** coding agents at once (Claude, Codex, Gemini, Pi, OpenCode or Grok). Two ways to open them:
+  - **Grid in one tab:** up to 16 panes, evenly split.
+  - **One tab each:** up to 50 consecutive tabs ("Claude 1" … "Claude 50"), started a few per frame so the UI never freezes.
+
+  The launcher shows which agents are installed, previews the layout and remembers your start commands (aliases and flags work). With many tabs, the **⌄ N** button in the tab bar lists them all.
 - An agent that rings the bell or sends a desktop notification (OSC 9 / OSC 777) while you're elsewhere puts a dot on its tab. Notifications also show a toast with **Show** and bounce the dock or flash the taskbar.
 - **Privacy:** a terminal that keeps no shell history and is never saved in spaces.
 - **Blocks:** a terminal with the editor-like command input.

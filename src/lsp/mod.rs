@@ -25,5 +25,14 @@ mod types;
 mod uri;
 
 pub use convert::apply_text_edits;
+
+/// Locate an executable the way language servers are found: the inherited
+/// `PATH`, the usual per-user tool directories, then the login shell's `PATH`
+/// (macOS apps started from Finder get almost no `PATH`). Blocking: call it
+/// from a background thread.
+pub fn find_executable(command: &str) -> Option<std::path::PathBuf> {
+    let cwd = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    env::resolve(command, &cwd).map(|r| r.program)
+}
 pub use manager::LspManager;
 pub use types::{CompletionItem, Diagnostic, LspResponse, Pos, Severity, TextEdit};
