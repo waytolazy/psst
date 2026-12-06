@@ -23,7 +23,7 @@ fully off, with crisp white and gray text.
 - Tabs, horizontal and vertical splits, pane zoom, and background streaming for hidden tabs
 - Shell integration (zsh, bash, fish, PowerShell, cmd): cwd tracking (OSC 7) and command blocks with exit status (OSC 133)
 - Editor-like command input bar (optional), inline search (regex), link and file-path detection, OSC 8 hyperlinks
-- Mouse reporting, bracketed paste, OSC 52 clipboard, selection (word, line, block)
+- Mouse reporting, bracketed paste, OSC 52 clipboard, selection (drag, word, line)
 - Drag files from the explorer or the desktop into a terminal as shell-safe quoted paths
 - Shell profiles: zsh, bash, fish, nu, PowerShell 7, Windows PowerShell, cmd, Git Bash, and every installed **WSL** distro
 - Local dev-server detection with one-click preview
