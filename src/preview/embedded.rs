@@ -86,9 +86,10 @@ impl Embedded {
     /// when egui overlays are in the way.
     pub fn show(&mut self, ui: &egui::Ui, ctx: &Ctx, rect: egui::Rect, url: &str) -> Shown {
         let egui_ctx = ui.ctx();
-        let free = unobstructed(rect, &overlay_rects(egui_ctx));
+        let overlays = overlay_rects(egui_ctx);
+        let free = unobstructed(rect, &overlays);
         let bounds = free.and_then(|r| pixel_rect(r, egui_ctx.pixels_per_point()));
-        if free != Some(rect) {
+        if overlays.iter().any(|o| o.intersects(rect)) {
             // Overlays come and go without telling us; look again soon (right
             // away while the user is doing something).
             if ui.input(|i| i.events.is_empty()) {
