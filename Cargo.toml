@@ -1,18 +1,18 @@
 [package]
-name = "terax-rs"
+name = "benchlab"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-description = "Terax-RS: a terminal-first dev workspace written entirely in Rust"
+description = "BenchLab: a terminal-first dev workspace written entirely in Rust"
 license = "MIT OR Apache-2.0"
-default-run = "terax"
+default-run = "benchlab"
 
 [lib]
-name = "terax"
+name = "benchlab"
 path = "src/lib.rs"
 
 [[bin]]
-name = "terax"
+name = "benchlab"
 path = "src/main.rs"
 
 [dependencies]

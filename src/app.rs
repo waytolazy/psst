@@ -56,7 +56,7 @@ struct BgImage {
     tex: Option<egui::TextureHandle>,
 }
 
-pub struct TeraxApp {
+pub struct BenchLabApp {
     settings: Settings,
     themes: ThemeStore,
     theme: Theme,
@@ -151,7 +151,7 @@ fn take_shortcut(ctx: &egui::Context, mods: Modifiers, key: Key) -> bool {
     })
 }
 
-impl TeraxApp {
+impl BenchLabApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let themes = ThemeStore::load();
@@ -175,7 +175,7 @@ impl TeraxApp {
         });
 
         let profiles = shell::available_profiles();
-        let mut app = TeraxApp {
+        let mut app = BenchLabApp {
             explorer: Explorer::new(default_root.clone()),
             git: GitPanel::new(),
             lsp: LspManager::new(),
@@ -939,7 +939,7 @@ impl TeraxApp {
         }
     }
 
-    /// The "+" menu (mirrors Terax): Terminal, Blocks, Agents ▸, Privacy,
+    /// The "+" menu (mirrors BenchLab): Terminal, Blocks, Agents ▸, Privacy,
     /// Editor, Preview, Git Graph, plus a shell picker.
     fn new_tab_menu(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
@@ -1219,7 +1219,7 @@ impl TeraxApp {
         let t = self.theme.clone();
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(10.0));
-            ui.label(RichText::new("terax").size(32.0).color(t.text.0));
+            ui.label(RichText::new("benchlab").size(32.0).color(t.text.0));
             ui.add_space(14.0);
             let p = primary();
             let rows = [
@@ -1534,7 +1534,7 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, ic: &str, tip: &str) -> egui::Respo
         .on_hover_text(tip)
 }
 
-impl eframe::App for TeraxApp {
+impl eframe::App for BenchLabApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.lsp.poll();
         // Explorer background results (renames, watcher events) are processed

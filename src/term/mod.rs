@@ -213,11 +213,11 @@ pub struct SpawnExtras {
 }
 
 /// Environment that turns shell history persistence off. The shell
-/// integration scripts also honour `TERAX_PRIVATE` after the user's rc files
+/// integration scripts also honour `BENCHLAB_PRIVATE` after the user's rc files
 /// ran (which commonly set `HISTFILE` again).
 fn private_env() -> [(String, String); 3] {
     [
-        ("TERAX_PRIVATE".into(), "1".into()),
+        ("BENCHLAB_PRIVATE".into(), "1".into()),
         // bash/zsh without integration: an empty HISTFILE disables saving.
         ("HISTFILE".into(), String::new()),
         // fish reads this at startup.
@@ -1099,7 +1099,7 @@ impl PaneView for TerminalPane {
         let lay = Layout { origin, hit, grid, bar, scrollbar };
 
         // ---- focus
-        let id = ui.scope_id().with("terax-term-grid");
+        let id = ui.scope_id().with("benchlab-term-grid");
         let bar_id = id.with("input-bar");
         let search_id = id.with("search-field");
         let resp = ui.interact(hit, id, Sense::click_and_drag());
@@ -1453,8 +1453,8 @@ mod tests {
         let ctx = egui::Context::default();
         let dir = std::env::temp_dir();
         let mut p = TerminalPane::spawn(&sh(), Some(&dir), None, &settings(), &ctx).unwrap();
-        p.send_text("echo terax-$((40+2))-marker\n");
-        assert!(wait_for(&p, "terax-42-marker"), "{}", screen_text(&p));
+        p.send_text("echo benchlab-$((40+2))-marker\n");
+        assert!(wait_for(&p, "benchlab-42-marker"), "{}", screen_text(&p));
         assert!(!p.is_exited());
         p.on_close();
     }
@@ -1506,7 +1506,7 @@ mod tests {
         assert_eq!(p.state(), None, "never saved in spaces");
         assert_eq!(p.icon(), egui_phosphor::regular::DETECTIVE);
         assert_eq!(p.input_bar_override, Some(true));
-        p.send_text("echo \"hist=[$HISTFILE] priv=$TERAX_PRIVATE\"\n");
+        p.send_text("echo \"hist=[$HISTFILE] priv=$BENCHLAB_PRIVATE\"\n");
         assert!(wait_for(&p, "hist=[] priv=1"), "{}", screen_text(&p));
         p.on_close();
     }

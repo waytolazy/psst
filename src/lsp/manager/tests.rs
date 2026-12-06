@@ -134,7 +134,7 @@ impl Harness {
             sink.lock().push_back(FakeServer { spec, peer });
             connection
         }));
-        let root = std::env::temp_dir().join("terax-lsp-unit").join("proj");
+        let root = std::env::temp_dir().join("benchlab-lsp-unit").join("proj");
         let mut harness = Self {
             lsp,
             launched,
@@ -254,7 +254,7 @@ fn servers_start_lazily_and_documents_are_flushed_after_initialize() {
         json!([{"uri": uri_of(&h.root), "name": "proj"}])
     );
     assert_eq!(params["processId"], std::process::id());
-    assert_eq!(params["clientInfo"]["name"], "Terax");
+    assert_eq!(params["clientInfo"]["name"], "BenchLab");
 
     // Everything that happens before the server is ready is held back.
     h.lsp.did_open(&b, "bee");
@@ -1445,7 +1445,7 @@ fn status_lines_are_truncated_on_char_boundaries() {
 fn changing_the_root_moves_servers_with_their_documents() {
     let mut h = Harness::new();
     let root_a = h.root.clone();
-    let root_b = std::env::temp_dir().join("terax-lsp-unit").join("other");
+    let root_b = std::env::temp_dir().join("benchlab-lsp-unit").join("other");
     let (a, server_a) = h.start("a.rs", "// a");
 
     // Another workspace: the old server goes, and nothing starts for

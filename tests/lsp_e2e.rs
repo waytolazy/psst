@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use terax::lsp::{apply_text_edits, CompletionItem, LspManager, LspResponse, Pos, Severity};
-use terax::settings::{LspServerConfig, LspSettings};
+use benchlab::lsp::{apply_text_edits, CompletionItem, LspManager, LspResponse, Pos, Severity};
+use benchlab::settings::{LspServerConfig, LspSettings};
 
 const SERVER_FLAG: &str = "--fake-lsp-server";
 /// Generous: CI machines can be slow, and a missing server may first make
@@ -48,9 +48,9 @@ const SCENARIOS: &[Scenario] = &[
 ];
 
 /// Needs `rust-analyzer` and a Rust toolchain, so it only runs on request:
-/// `TERAX_E2E_RUST_ANALYZER=1 cargo test --test lsp_e2e real`
+/// `BENCHLAB_E2E_RUST_ANALYZER=1 cargo test --test lsp_e2e real`
 const REAL_SERVER_SCENARIO: &str = "real_rust_analyzer";
-const REAL_SERVER_ENV: &str = "TERAX_E2E_RUST_ANALYZER";
+const REAL_SERVER_ENV: &str = "BENCHLAB_E2E_RUST_ANALYZER";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -546,7 +546,7 @@ fn server_that_dies_at_startup() {
 }
 
 fn missing_server() {
-    let command = "terax-no-such-language-server-4e1c";
+    let command = "benchlab-no-such-language-server-4e1c";
     let mut rig = Rig::with_command(command, &["--stdio"]);
     let path = rig.file("main.rs");
     rig.configure();

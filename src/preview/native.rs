@@ -63,7 +63,7 @@ fn to_wry_rect(b: PixelRect) -> wry::Rect {
 /// a folder next to the executable, which is read-only for installed apps.
 fn data_dir() -> PathBuf {
     let config = crate::settings::config_dir;
-    if std::env::var_os("TERAX_CONFIG_DIR").is_some() {
+    if std::env::var_os("BENCHLAB_CONFIG_DIR").is_some() {
         return config().join("webview");
     }
     dirs::data_local_dir()

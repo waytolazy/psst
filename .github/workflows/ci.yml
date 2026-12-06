@@ -48,23 +48,23 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/bundle-macos.sh ${{ matrix.target }}
-          cd dist && ditto -c -k --keepParent Terax.app Terax-${{ matrix.target }}.zip
+          cd dist && ditto -c -k --keepParent BenchLab.app BenchLab-${{ matrix.target }}.zip
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/terax.exe dist/Terax.exe
-          Compress-Archive -Path dist/Terax.exe -DestinationPath dist/Terax-${{ matrix.target }}.zip
+          Copy-Item target/${{ matrix.target }}/release/benchlab.exe dist/BenchLab.exe
+          Compress-Archive -Path dist/BenchLab.exe -DestinationPath dist/BenchLab-${{ matrix.target }}.zip
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -C target/${{ matrix.target }}/release -czf dist/Terax-${{ matrix.target }}.tar.gz terax
+          tar -C target/${{ matrix.target }}/release -czf dist/BenchLab-${{ matrix.target }}.tar.gz benchlab
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Terax-${{ matrix.target }}
+          name: BenchLab-${{ matrix.target }}
           path: |
             dist/*.zip
             dist/*.tar.gz

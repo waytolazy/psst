@@ -389,7 +389,7 @@ impl SettingsWindow {
         let mut theme_edited = false;
         let frame = egui::Frame::new().fill(t.panel.0).stroke(Stroke::new(1.0, t.border.0)).corner_radius(8);
         let shown = egui::Window::new("Settings")
-            .id(egui::Id::unique("terax-settings-window"))
+            .id(egui::Id::unique("benchlab-settings-window"))
             .title_bar(false)
             .collapsible(false)
             .resizable(true)

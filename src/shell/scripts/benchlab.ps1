@@ -1,6 +1,6 @@
-# Terax shell integration for PowerShell (Windows PowerShell 5.1 and PowerShell 7+).
+# BenchLab shell integration for PowerShell (Windows PowerShell 5.1 and PowerShell 7+).
 #
-# Terax starts PowerShell with `-NoExit -Command <this script>`, after the
+# BenchLab starts PowerShell with `-NoExit -Command <this script>`, after the
 # user's profile has run. The script is passed inline, as one line, so the
 # execution policy never blocks it; for that reason it must not contain
 # double quotes, block comments or trailing comments, each statement must end
@@ -11,32 +11,32 @@
 # prompts and commands (OSC 133 A/B/C/D). `$?` and `$LASTEXITCODE` reach the
 # wrapped prompt, and the next command line, unchanged.
 
-if (-not (Get-Variable -Name __terax -Scope Global -ErrorAction Ignore)) {
-    $global:__terax = @{
+if (-not (Get-Variable -Name __benchlab -Scope Global -ErrorAction Ignore)) {
+    $global:__benchlab = @{
         Installed = $false
         Prompt = $function:prompt
         ReadLine = $null
         HistoryId = -1
         Running = $false
         Usable = $false
-        Init = $env:TERAX_INIT_COMMAND
+        Init = $env:BENCHLAB_INIT_COMMAND
     }
-    $env:TERAX_INIT_COMMAND = $null
+    $env:BENCHLAB_INIT_COMMAND = $null
 }
 
-$global:__terax.Usable = $Host.Name -eq 'ConsoleHost' -and $Host.UI.SupportsVirtualTerminal
+$global:__benchlab.Usable = $Host.Name -eq 'ConsoleHost' -and $Host.UI.SupportsVirtualTerminal
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
-    $global:__terax.Usable = $false
+    $global:__benchlab.Usable = $false
 }
 
-if ($global:__terax.Usable -and -not $global:__terax.Installed) {
-    $global:__terax.Installed = $true
+if ($global:__benchlab.Usable -and -not $global:__benchlab.Installed) {
+    $global:__benchlab.Installed = $true
 
     function global:prompt {
         $ok = $global:?
         Set-StrictMode -Off
         $exit = $global:LASTEXITCODE
-        $state = $global:__terax
+        $state = $global:__benchlab
         $esc = [string][char]27
         $bel = [string][char]7
         $out = ''
@@ -81,9 +81,9 @@ if ($global:__terax.Usable -and -not $global:__terax.Installed) {
             $state.ReadLine = $function:PSConsoleHostReadLine
             function global:PSConsoleHostReadLine {
                 $Host.UI.Write([string][char]27 + ']133;B' + [string][char]7)
-                $line = & $global:__terax.ReadLine
+                $line = & $global:__benchlab.ReadLine
                 if ($line -match '\S') {
-                    $global:__terax.Running = $true
+                    $global:__benchlab.Running = $true
                     $Host.UI.Write([string][char]27 + ']133;C' + [string][char]7)
                 }
                 $line
@@ -115,20 +115,20 @@ if ($global:__terax.Usable -and -not $global:__terax.Installed) {
     }
 }
 
-# A Terax privacy tab keeps no PSReadLine history file.
-if ($env:TERAX_PRIVATE) {
+# A BenchLab privacy tab keeps no PSReadLine history file.
+if ($env:BENCHLAB_PRIVATE) {
     if (Get-Command Set-PSReadLineOption -ErrorAction Ignore) {
         Set-PSReadLineOption -HistorySaveStyle SaveNothing
     }
 }
 
-# Terax passes a command to run at startup (e.g. a task) in TERAX_INIT_COMMAND.
-if ($global:__terax.Init) {
-    if ($global:__terax.Installed) {
-        $global:__terax.Running = $true
+# BenchLab passes a command to run at startup (e.g. a task) in BENCHLAB_INIT_COMMAND.
+if ($global:__benchlab.Init) {
+    if ($global:__benchlab.Installed) {
+        $global:__benchlab.Running = $true
         $Host.UI.Write([string][char]27 + ']133;C' + [string][char]7)
     }
-    $global:__terax.Command = $global:__terax.Init
-    $global:__terax.Init = $null
-    Invoke-Expression $global:__terax.Command
+    $global:__benchlab.Command = $global:__benchlab.Init
+    $global:__benchlab.Init = $null
+    Invoke-Expression $global:__benchlab.Command
 }

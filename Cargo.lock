@@ -562,6 +562,50 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "benchlab"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "anyhow",
+ "arboard",
+ "crossbeam-channel",
+ "dirs",
+ "dunce",
+ "eframe",
+ "egui",
+ "egui-phosphor",
+ "egui_commonmark",
+ "egui_extras",
+ "env_logger",
+ "fuzzy-matcher",
+ "gethostname",
+ "ignore",
+ "image",
+ "log",
+ "lsp-types",
+ "notify",
+ "open",
+ "parking_lot",
+ "portable-pty",
+ "raw-window-handle",
+ "regex",
+ "rfd",
+ "serde",
+ "serde_json",
+ "skrifa",
+ "socket2",
+ "syntect",
+ "sysinfo",
+ "tempfile",
+ "toml 0.8.2",
+ "trash",
+ "url",
+ "which",
+ "winresource",
+ "wry",
+]
+
+[[package]]
 name = "bincode"
 version = "1.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5002,50 +5046,6 @@ dependencies = [
  "futf",
  "mac",
  "utf-8",
-]
-
-[[package]]
-name = "terax-rs"
-version = "0.1.0"
-dependencies = [
- "alacritty_terminal",
- "anyhow",
- "arboard",
- "crossbeam-channel",
- "dirs",
- "dunce",
- "eframe",
- "egui",
- "egui-phosphor",
- "egui_commonmark",
- "egui_extras",
- "env_logger",
- "fuzzy-matcher",
- "gethostname",
- "ignore",
- "image",
- "log",
- "lsp-types",
- "notify",
- "open",
- "parking_lot",
- "portable-pty",
- "raw-window-handle",
- "regex",
- "rfd",
- "serde",
- "serde_json",
- "skrifa",
- "socket2",
- "syntect",
- "sysinfo",
- "tempfile",
- "toml 0.8.2",
- "trash",
- "url",
- "which",
- "winresource",
- "wry",
 ]
 
 [[package]]

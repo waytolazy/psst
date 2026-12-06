@@ -38,23 +38,23 @@ const FONT: f32 = 13.0;
 const ICON_SIZE: f32 = 15.0;
 
 fn tree_id() -> Id {
-    Id::unique("terax-explorer-tree")
+    Id::unique("benchlab-explorer-tree")
 }
 
 fn results_id() -> Id {
-    Id::unique("terax-explorer-results")
+    Id::unique("benchlab-explorer-results")
 }
 
 fn search_id() -> Id {
-    Id::unique("terax-explorer-search")
+    Id::unique("benchlab-explorer-search")
 }
 
 fn edit_id() -> Id {
-    Id::unique("terax-explorer-inline-edit")
+    Id::unique("benchlab-explorer-inline-edit")
 }
 
 fn menu_id() -> Id {
-    Id::unique("terax-explorer-menu")
+    Id::unique("benchlab-explorer-menu")
 }
 
 /// Lock the arrow and Escape keys to a focused widget so egui does not use
@@ -1052,7 +1052,7 @@ impl Explorer {
             [one] => file_name(one).into_owned(),
             many => format!("{} items", many.len()),
         };
-        let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("terax-explorer-drag")));
+        let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("benchlab-explorer-drag")));
         let galley = painter.layout_no_wrap(label, FontId::proportional(FONT - 1.0), theme.text.0);
         let ghost = Rect::from_min_size(pos + vec2(12.0, 14.0), galley.size() + vec2(14.0, 8.0));
         painter.rect(ghost, 4.0, theme.surface_active.0, Stroke::new(1.0, theme.border.0), StrokeKind::Inside);

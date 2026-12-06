@@ -433,7 +433,7 @@ fn detect(cache: CacheAccess) -> Mutex<Vec<ShellProfile>> {
 
     let (tx, rx) = std::sync::mpsc::channel::<Vec<String>>();
     let spawned = std::thread::Builder::new()
-        .name("terax-wsl-list".into())
+        .name("benchlab-wsl-list".into())
         .spawn(move || {
             let distros = super::wsl::list_distros(WSL_LIMIT);
             // Hand the result to the first caller if it is still waiting…

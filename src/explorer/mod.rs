@@ -562,7 +562,7 @@ impl Explorer {
         let tx = self.job_tx.clone();
         let waker = self.waker.clone();
         let releaser = self.watcher.releaser();
-        let spawned = std::thread::Builder::new().name("terax-explorer-fs".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("benchlab-explorer-fs".into()).spawn(move || {
             let outcome = jobs::run(job, &|dir| releaser.release(dir));
             if tx.send(outcome).is_ok() {
                 waker.wake();

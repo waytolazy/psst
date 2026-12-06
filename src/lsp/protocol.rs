@@ -8,7 +8,7 @@ use lsp_types as lsp;
 use serde_json::{json, Value};
 
 /// Name announced to servers.
-const CLIENT_NAME: &str = "Terax";
+const CLIENT_NAME: &str = "BenchLab";
 
 /// What this client supports. Built from the typed `lsp-types` structs so a
 /// misspelt capability cannot slip through.
@@ -281,7 +281,7 @@ mod tests {
         // The typed struct accepts what we send.
         let typed: lsp::InitializeParams = serde_json::from_value(params.clone()).unwrap();
         assert_eq!(typed.process_id, Some(std::process::id()));
-        assert_eq!(typed.client_info.unwrap().name, "Terax");
+        assert_eq!(typed.client_info.unwrap().name, "BenchLab");
         let folders = typed.workspace_folders.unwrap();
         assert_eq!(folders.len(), 1);
         assert_eq!(folders[0].uri.as_str(), "file:///work/proj");

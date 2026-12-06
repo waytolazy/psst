@@ -571,7 +571,7 @@ mod tests {
 
     #[test]
     fn relative_paths() {
-        let top = std::env::temp_dir().join("terax-repo-rel");
+        let top = std::env::temp_dir().join("benchlab-repo-rel");
         assert_eq!(repo_relative(&top, &top.join("a").join("b c.txt")).as_deref(), Some("a/b c.txt"));
         assert_eq!(repo_relative(&top, Path::new("src/x.rs")).as_deref(), Some("src/x.rs"));
         assert_eq!(repo_relative(&top, &top), None);

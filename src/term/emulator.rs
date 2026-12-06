@@ -265,7 +265,7 @@ pub fn spawn_reader(
     shared: Arc<Shared>,
     egui_ctx: egui::Context,
 ) -> std::io::Result<()> {
-    std::thread::Builder::new().name("terax-pty-read".into()).spawn(move || {
+    std::thread::Builder::new().name("benchlab-pty-read".into()).spawn(move || {
         let mut buf = vec![0u8; 64 * 1024];
         loop {
             let n = match reader.read(&mut buf) {

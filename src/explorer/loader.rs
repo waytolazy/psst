@@ -72,7 +72,7 @@ impl Loader {
             let rx = request_rx.clone();
             let tx = result_tx.clone();
             let waker = waker.clone();
-            let spawned = std::thread::Builder::new().name(format!("terax-explorer-read-{i}")).spawn(move || {
+            let spawned = std::thread::Builder::new().name(format!("benchlab-explorer-read-{i}")).spawn(move || {
                 // Ends when the `Loader` (the only request sender) is dropped.
                 while let Ok(req) = rx.recv() {
                     let rules = IgnoreRules::for_dir(&req.dir, &req.workspace);

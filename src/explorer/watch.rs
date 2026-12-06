@@ -306,7 +306,7 @@ impl FsWatcher {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
         let thread_inbox = inbox.clone();
         let spawned = std::thread::Builder::new()
-            .name("terax-explorer-watch".into())
+            .name("benchlab-explorer-watch".into())
             .spawn(move || run(command_rx, thread_inbox, waker));
         if let Err(e) = spawned {
             log::error!("explorer: cannot start the file watcher thread: {e}");

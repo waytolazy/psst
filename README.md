@@ -1,14 +1,14 @@
 <div align="center">
-  <img src="assets/icon.png" width="112" alt="Terax" />
-  <h1>Terax-RS</h1>
+  <img src="assets/icon.png" width="112" alt="BenchLab" />
+  <h1>BenchLab</h1>
   <p><strong>A terminal-first dev workspace, written 100% in Rust.</strong></p>
   <p>Native GPU UI · no webview · no JavaScript · no telemetry · no account</p>
 </div>
 
 ---
 
-Terax-RS is a from-scratch Rust take on [Terax](https://github.com/crynta/terax-ai).
-Terax is Tauri + React; Terax-RS has **no web stack at all**. The whole UI is drawn
+BenchLab is a terminal-first workspace inspired by [Terax](https://github.com/crynta/terax-ai),
+rebuilt from scratch in Rust. Terax is Tauri + React; BenchLab has **no web stack at all**. The whole UI is drawn
 natively on the GPU with [egui](https://github.com/emilk/egui) (wgpu: Metal on macOS,
 DirectX 12 on Windows, Vulkan/GL on Linux). The AI features are intentionally left out.
 
@@ -16,6 +16,12 @@ The default theme is **OLED**: true `#000000` black everywhere, so OLED pixels s
 fully off, with crisp white and gray text.
 
 ## Features
+
+**New tab menu (+)**: Terminal, Blocks, **Agents**, Privacy, Editor, Preview, Git Graph
+- **Agents:** pick Claude, Codex, Gemini, Pi, OpenCode or Grok and 1–4 instances. BenchLab opens one tab ("Claude × 2", "Pi × 4") split into a grid, with the agent running in every pane. Start commands are editable and remembered (aliases and flags work).
+- An agent that rings the bell or sends a desktop notification (OSC 9 / OSC 777) while you're elsewhere puts a dot on its tab. Notifications also show a toast with **Show** and bounce the dock or flash the taskbar.
+- **Privacy:** a terminal that keeps no shell history and is never saved in spaces.
+- **Blocks:** a terminal with the editor-like command input.
 
 **Terminal**
 - Native PTY (`portable-pty`: ConPTY on Windows, openpty on macOS/Linux) with the `alacritty_terminal` VT engine
@@ -78,9 +84,9 @@ On Windows and Linux, app shortcuts use Ctrl+**Shift**, so plain Ctrl+letter alw
 Download the build for your OS from the latest
 [GitHub Actions run](../../actions) or [Releases](../../releases):
 
-- **macOS:** unzip `Terax-aarch64-apple-darwin.zip` (Apple Silicon) or `Terax-x86_64-apple-darwin.zip` (Intel) and move `Terax.app` to Applications. The build is ad-hoc signed rather than notarized, so the first time either right-click it and choose **Open**, or run `xattr -cr /Applications/Terax.app`.
-- **Windows:** unzip and run `Terax.exe`. The web preview uses the Edge WebView2 runtime, which ships with Windows 10 and 11.
-- **Linux:** extract `terax` from the tarball and run it.
+- **macOS:** unzip `BenchLab-aarch64-apple-darwin.zip` (Apple Silicon) or `BenchLab-x86_64-apple-darwin.zip` (Intel) and move `BenchLab.app` to Applications. The build is ad-hoc signed rather than notarized, so the first time either right-click it and choose **Open**, or run `xattr -cr /Applications/BenchLab.app`.
+- **Windows:** unzip and run `BenchLab.exe`. The web preview uses the Edge WebView2 runtime, which ships with Windows 10 and 11.
+- **Linux:** extract `benchlab` from the tarball and run it.
 
 ## Build from source
 
@@ -91,13 +97,13 @@ cargo run --release              # run
 cargo run --release -- ~/code/x  # open a folder
 cargo test                       # tests
 scripts/check-all.sh             # clippy for Linux + Windows + macOS targets
-scripts/bundle-macos.sh          # build dist/Terax.app (on macOS, after cargo build --release)
+scripts/bundle-macos.sh          # build dist/BenchLab.app (on macOS, after cargo build --release)
 ```
 
 Settings, themes and spaces live in:
-- macOS: `~/Library/Application Support/terax-rs/`
-- Windows: `%APPDATA%\terax-rs\`
-- Linux: `~/.config/terax-rs/`
+- macOS: `~/Library/Application Support/benchlab/`
+- Windows: `%APPDATA%\benchlab\`
+- Linux: `~/.config/benchlab/`
 
 ## Tech
 
