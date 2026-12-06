@@ -59,6 +59,13 @@ winresource = "0.1"
 [dev-dependencies]
 tempfile = "3"
 
+# lsp: end-to-end test against a fake language server, which is the test
+# binary itself re-executed in server mode (so no test harness on its stdout).
+[[test]]
+name = "lsp_e2e"
+path = "tests/lsp_e2e.rs"
+harness = false
+
 [profile.dev.package."*"]
 opt-level = 2
 
