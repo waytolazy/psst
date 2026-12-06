@@ -649,7 +649,6 @@ impl EditorPane {
     }
 
     fn text_ui(&mut self, ui: &mut egui::Ui, ctx: &mut Ctx, rect: Rect, active: bool) -> bool {
-        let now = ui.input(|i| i.time);
         let diags = ctx.lsp.diagnostics(&self.path).to_vec();
         let lsp = ctx.lsp.is_active_for(&self.path);
         let Content::Text(tf) = &mut self.content else { return false };
@@ -672,7 +671,6 @@ impl EditorPane {
                 Self::preview(ui, ctx.theme, right, id, tf.ed.doc.text(), &self.path);
             }
         }
-        let _ = now;
         interacted
     }
 

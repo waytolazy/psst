@@ -878,7 +878,7 @@ impl TextEditor {
             if self.vim_on {
                 let was_normal = self.vim.mode() == Mode::Normal && self.vim.pending_keys().is_empty() && self.vim.cmdline().is_none();
                 let esc = matches!(ev, Event::Key { key: Key::Escape, pressed: true, .. });
-                if self.vim_event(ui, &ev, f, now) {
+                if self.vim_event(&ev) {
                     if esc && was_normal {
                         self.find.open = false;
                         self.goto = None;
@@ -899,7 +899,7 @@ impl TextEditor {
     }
 
     /// Route an event through vim. Returns true if vim consumed it.
-    fn vim_event(&mut self, ui: &egui::Ui, ev: &Event, f: &Frame, now: f64) -> bool {
+    fn vim_event(&mut self, ev: &Event) -> bool {
         let mode = self.vim.mode();
         let in_cmdline = self.vim.cmdline().is_some();
         let mac = cfg!(target_os = "macos");
@@ -972,7 +972,6 @@ impl TextEditor {
             self.completion.close();
             self.after_move();
             self.preferred_x = None;
-            let _ = (ui, f, now);
         }
         handled
     }
@@ -1052,7 +1051,6 @@ impl TextEditor {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn key(&mut self, ui: &egui::Ui, key: Key, m: egui::Modifiers, f: &Frame, now: f64, mac: bool) {
         let cmd = m.command;
         let word = if mac { m.alt } else { m.ctrl };
@@ -1206,7 +1204,7 @@ impl TextEditor {
             Key::H if m.ctrl && !mac && !shift => self.open_find(true),
             Key::G if cmd && !shift => self.open_goto(),
             Key::F if m.alt && shift && !cmd => self.actions.push(Action::Format),
-            Key::F3 => self.find_step(ui, !shift),
+            Key::F3 => self.find_step(!shift),
             Key::F8 => self.jump_diagnostic(f.diagnostics, !shift),
             Key::F12 => self.actions.push(Action::Definition(sel.head)),
             Key::Space if m.ctrl && f.lsp => self.request_completion(true),
@@ -1422,12 +1420,11 @@ impl TextEditor {
 
     // ------------------------------------------------------------ find
 
-    fn find_step(&mut self, ui: &egui::Ui, forward: bool) {
+    fn find_step(&mut self, forward: bool) {
         self.find.refresh(self.doc.text(), self.doc.version());
         let r = self.doc.sel.range();
         let idx = if forward { self.find.next_from(r.start + usize::from(!r.is_empty())) } else { self.find.prev_from(r.start) };
         self.select_match(idx);
-        let _ = ui;
     }
 
     fn select_match(&mut self, idx: Option<usize>) {
@@ -1606,7 +1603,7 @@ impl TextEditor {
             self.select_match(idx);
         }
         if let Some(fwd) = step {
-            self.find_step(ui, fwd);
+            self.find_step(fwd);
         }
         if do_replace {
             self.replace_current(now);
@@ -1652,7 +1649,6 @@ impl TextEditor {
 
     // ------------------------------------------------------------ painting
 
-    #[allow(clippy::too_many_arguments)]
     fn paint(&mut self, ui: &egui::Ui, f: &Frame) {
         let colors = self.theme.colors;
         let painter = ui.painter().with_clip_rect(self.text_rect.union(self.gutter_rect).intersect(ui.clip_rect()));
@@ -1922,7 +1918,6 @@ impl TextEditor {
         let text = self.doc.text();
         let on_word = text[off..].chars().next().is_some_and(is_word_char);
         let word = if on_word { Some(ops::word_range_at(text, off)) } else { None };
-        let pos = lsp_ui::offset_to_pos(self.doc.buf(), off);
         let diags: Vec<&Diagnostic> = f
             .diagnostics
             .iter()
@@ -1949,7 +1944,6 @@ impl TextEditor {
             ui.ctx().request_repaint_after(HOVER_DELAY - elapsed);
             return;
         }
-        let _ = pos;
         if diags.is_empty() && self.hover.content.is_none() {
             return;
         }
@@ -1964,7 +1958,6 @@ impl TextEditor {
         };
         self.hover.anchor = anchor;
         let app = f.app;
-        let colors = self.theme.colors;
         let content = self.hover.content.clone();
         let screen = ui.ctx().content_rect();
         let below = anchor.y < screen.top() + 220.0;
@@ -2007,7 +2000,6 @@ impl TextEditor {
                                 super::markdown::show_inline(ui, text);
                             });
                         }
-                        let _ = colors;
                     });
             });
     }
@@ -2017,7 +2009,6 @@ impl TextEditor {
         resp.context_menu(|ui| {
             ui.set_min_width(190.0);
             let editable = self.editable();
-            let has_sel = !self.doc.sel.is_empty();
             let k = |s: &str| crate::app::shortcut_label(egui::Modifiers::COMMAND, s);
             let item = |ui: &mut egui::Ui, label: &str, sc: String, enabled: bool| -> bool {
                 ui.add_enabled(enabled, egui::Button::new(label).shortcut_text(sc)).clicked()
@@ -2053,7 +2044,6 @@ impl TextEditor {
                     action = Some("format");
                 }
             }
-            let _ = has_sel;
             if action.is_some() {
                 ui.close();
             }
