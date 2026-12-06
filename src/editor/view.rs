@@ -153,7 +153,7 @@ pub fn parse_goto(s: &str) -> Option<(usize, usize)> {
     Some((line.saturating_sub(1), col.saturating_sub(1)))
 }
 
-const HIGHLIGHT_BUDGET: Duration = Duration::from_millis(6);
+const HIGHLIGHT_BUDGET: Duration = Duration::from_millis(8);
 const HOVER_DELAY: Duration = Duration::from_millis(600);
 const COMPLETION_DELAY: Duration = Duration::from_millis(120);
 const TEXT_PAD: f32 = 8.0;
@@ -196,6 +196,9 @@ pub struct TextEditor {
     text_rect: Rect,
     gutter_rect: Rect,
     has_focus: bool,
+    /// A find/goto field handled Enter/Escape this frame: don't let the
+    /// editor see the same key.
+    swallow_keys: bool,
     /// Requests for the pane, drained each frame.
     pub actions: Vec<Action>,
 }
@@ -243,6 +246,7 @@ impl TextEditor {
             text_rect: Rect::NOTHING,
             gutter_rect: Rect::NOTHING,
             has_focus: false,
+            swallow_keys: false,
             actions: Vec::new(),
         }
     }
@@ -289,7 +293,8 @@ impl TextEditor {
 
     /// 0-based (line, char column) of the caret.
     pub fn caret(&self) -> (usize, usize) {
-        self.doc.buf().pos_of(self.doc.sel.head)
+        let head = if self.vim_on { self.vim.block_cursor(self.doc.sel.head) } else { self.doc.sel.head };
+        self.doc.buf().pos_of(head)
     }
 
     /// Selected chars and lines (0 when empty).
@@ -1167,7 +1172,10 @@ impl TextEditor {
     fn mouse(&mut self, ui: &egui::Ui, resp: &egui::Response, f: &Frame) {
         let (pointer, mods) = ui.input(|i| (i.pointer.interact_pos(), i.modifiers));
         let in_gutter = pointer.is_some_and(|p| self.gutter_rect.contains(p));
-        let pressed = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed());
+        // Not `is_pointer_button_down_on`: a fast click can press and release
+        // within one frame.
+        let on_scrollbar = pointer.is_some_and(|p| p.x >= self.text_rect.right() - 10.0 || p.y >= self.text_rect.bottom() - 10.0 && !self.wrap && self.content_width() > self.text_rect.width());
+        let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.contains_pointer() && !on_scrollbar;
         if resp.hovered() {
             let hover = ui.input(|i| i.pointer.hover_pos());
             if hover.is_some_and(|p| self.text_rect.contains(p)) {
@@ -1469,9 +1477,11 @@ impl TextEditor {
             if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 step = Some(!ui.input(|i| i.modifiers.shift));
                 resp.request_focus();
+                self.swallow_keys = true;
             }
-            if resp.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) || resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            if (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape)) {
                 close = true;
+                self.swallow_keys = true;
             }
             if before != self.find.query {
                 self.find_jump = true;
@@ -1528,9 +1538,11 @@ impl TextEditor {
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     do_replace = true;
                     resp.request_focus();
+                    self.swallow_keys = true;
                 }
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                if (resp.has_focus() || resp.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape)) {
                     close = true;
+                    self.swallow_keys = true;
                 }
                 let enabled = self.editable() && !self.find.matches.is_empty();
                 if ui.add_enabled(enabled, egui::Button::new(small("Replace", true))).clicked() {
@@ -1577,6 +1589,7 @@ impl TextEditor {
         }
         let enter = resp.lost_focus() && child.input(|i| i.key_pressed(Key::Enter));
         let esc = child.input(|i| i.key_pressed(Key::Escape)) && (resp.has_focus() || resp.lost_focus());
+        self.swallow_keys |= enter || esc;
         if enter {
             if let Some((l, c)) = parse_goto(&s) {
                 self.goto(l, c);
@@ -2033,6 +2046,7 @@ impl TextEditor {
     pub fn ui(&mut self, ui: &mut egui::Ui, rect: Rect, f: &Frame) -> bool {
         let now = ui.input(|i| i.time);
         self.sync_settings(ui, f);
+        self.swallow_keys = false;
         let id = ui.scope_id().with("editor-text");
         let mut body = rect;
         if self.find.open {
@@ -2060,7 +2074,7 @@ impl TextEditor {
         self.focus(ui, id, &resp, f.active);
         self.ensure_layout(ui.ctx());
         let version_before = self.doc.version();
-        if self.has_focus {
+        if self.has_focus && !self.swallow_keys {
             self.keyboard(ui, f, now);
         }
         self.ensure_layout(ui.ctx());

@@ -670,7 +670,9 @@ impl EditorPane {
 
     fn preview(ui: &mut egui::Ui, t: &Theme, rect: Rect, id: egui::Id, text: &str, path: &Path) {
         ui.painter().rect_filled(rect, 0.0, t.bg.0);
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt("md").layout(egui::Layout::top_down(egui::Align::Min)));
+        // Keep a right margin: code blocks fill the available width.
+        let inner = Rect::from_min_max(rect.min, Pos2::new((rect.right() - 16.0).max(rect.left()), rect.bottom()));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt("md").layout(egui::Layout::top_down(egui::Align::Min)));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         if !markdown::show(&mut child, id, text, path) {
             child.painter().text(rect.center(), Align2::CENTER_CENTER, "Loading preview…", FontId::proportional(12.0), t.text_faint.0);
@@ -863,5 +865,174 @@ impl PaneView for EditorPane {
 
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bus::AppCommand;
+    use crate::lsp::LspManager;
+    use crate::settings::Settings;
+
+    struct Env {
+        theme: Theme,
+        settings: Settings,
+        cmds: Vec<AppCommand>,
+        lsp: LspManager,
+    }
+
+    impl Env {
+        fn new() -> Self {
+            Env { theme: Theme::oled(), settings: Settings::default(), cmds: Vec::new(), lsp: LspManager::new() }
+        }
+        fn ctx(&mut self) -> Ctx<'_> {
+            Ctx {
+                theme: &self.theme,
+                settings: &self.settings,
+                root: Path::new("/"),
+                cmds: &mut self.cmds,
+                lsp: &mut self.lsp,
+                window: None,
+            }
+        }
+    }
+
+    fn editor(p: &mut EditorPane) -> &mut TextEditor {
+        match &mut p.content {
+            Content::Text(t) => &mut t.ed,
+            _ => panic!("not text"),
+        }
+    }
+
+    #[test]
+    fn crlf_bom_roundtrip_through_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, b"\xEF\xBB\xBFone\r\ntwo\r\n").unwrap();
+        let mut pane = EditorPane::open(&path).unwrap();
+        assert!(!pane.is_dirty());
+        let ed = editor(&mut pane);
+        assert_eq!(ed.doc.text(), "one\ntwo\n");
+        ed.doc.replace(3..3, "!", buffer::EditKind::Typing, 0.0);
+        assert!(pane.is_dirty());
+        let mut env = Env::new();
+        pane.save(&mut env.ctx()).unwrap();
+        assert!(!pane.is_dirty());
+        assert_eq!(std::fs::read(&path).unwrap(), b"\xEF\xBB\xBFone!\r\ntwo\r\n");
+        assert!(env.cmds.contains(&AppCommand::RefreshGit));
+    }
+
+    #[test]
+    fn kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("x.dat");
+        std::fs::write(&bin, b"\x00\x01\x02").unwrap();
+        let p = EditorPane::open(&bin).unwrap();
+        assert!(matches!(p.content, Content::Info { kind: InfoKind::Binary, .. }));
+        let img = dir.path().join("x.png");
+        std::fs::write(&img, b"not really").unwrap();
+        assert!(matches!(EditorPane::open(&img).unwrap().content, Content::Image(_)));
+        let pdf = dir.path().join("x.pdf");
+        std::fs::write(&pdf, b"%PDF").unwrap();
+        assert!(matches!(EditorPane::open(&pdf).unwrap().content, Content::Info { kind: InfoKind::Media(MediaKind::Pdf), .. }));
+        assert!(EditorPane::open(dir.path()).is_err());
+        assert!(EditorPane::open(&dir.path().join("missing")).is_err());
+        let lossy = dir.path().join("l.txt");
+        std::fs::write(&lossy, b"caf\xE9").unwrap();
+        let mut p = EditorPane::open(&lossy).unwrap();
+        assert!(editor(&mut p).read_only);
+        let mut env = Env::new();
+        assert!(p.save(&mut env.ctx()).is_err());
+        assert_eq!(std::fs::read(&lossy).unwrap(), b"caf\xE9");
+    }
+
+    #[test]
+    fn big_files_load_in_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big.txt");
+        let line = "0123456789".repeat(10) + "\n";
+        std::fs::write(&path, line.repeat(20_000)).unwrap();
+        let mut p = EditorPane::open(&path).unwrap();
+        assert!(matches!(p.content, Content::Loading(_)));
+        p.goto(500, 3);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while matches!(p.content, Content::Loading(_)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+            p.poll_loading();
+        }
+        let ed = editor(&mut p);
+        assert_eq!(ed.doc.buf().line_count(), 20_001);
+        assert_eq!(ed.caret(), (500, 3));
+        assert!(!ed.read_only);
+    }
+
+    #[test]
+    fn external_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "one\n").unwrap();
+        let mut p = EditorPane::open(&path).unwrap();
+        // Clean: silent reload.
+        std::fs::write(&path, "one\ntwo and more\n").unwrap();
+        p.last_check = Instant::now() - DISK_CHECK;
+        p.check_disk();
+        assert_eq!(editor(&mut p).doc.text(), "one\ntwo and more\n");
+        assert!(!p.conflict);
+        // Dirty: conflict banner instead.
+        editor(&mut p).doc.replace(0..0, "x", buffer::EditKind::Typing, 0.0);
+        std::fs::write(&path, "changed\n").unwrap();
+        p.last_check = Instant::now() - DISK_CHECK;
+        p.check_disk();
+        assert!(p.conflict);
+        assert!(editor(&mut p).doc.text().starts_with("xone"));
+        p.reload();
+        assert_eq!(editor(&mut p).doc.text(), "changed\n");
+        assert!(!p.is_dirty());
+        // Deleted.
+        std::fs::remove_file(&path).unwrap();
+        p.last_check = Instant::now() - DISK_CHECK;
+        p.check_disk();
+        assert!(p.deleted);
+        // Saving recreates it.
+        let mut env = Env::new();
+        p.save(&mut env.ctx()).unwrap();
+        assert!(path.exists());
+        assert!(!p.deleted);
+    }
+
+    #[test]
+    fn rename_and_delete_notifications() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let path = sub.join("a.rs");
+        std::fs::write(&path, "fn x() {}\n").unwrap();
+        let mut p = EditorPane::open(&path).unwrap();
+        let moved = dir.path().join("moved");
+        std::fs::rename(&sub, &moved).unwrap();
+        p.on_path_renamed(&sub, &moved);
+        assert_eq!(p.path(), moved.join("a.rs"));
+        assert!(!p.deleted);
+        p.on_path_deleted(&dir.path().join("other"));
+        assert!(!p.deleted);
+        p.on_path_deleted(&moved);
+        assert!(p.deleted);
+        assert_eq!(p.state(), Some(PaneState::Editor { path: moved.join("a.rs") }));
+    }
+
+    #[test]
+    fn goto_before_first_frame_and_force_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, "a\nbé c\n").unwrap();
+        let mut p = EditorPane::open(&path).unwrap();
+        p.goto(1, 2);
+        assert_eq!(editor(&mut p).caret(), (1, 2));
+        editor(&mut p).doc.replace(0..0, "x", buffer::EditKind::Typing, 0.0);
+        assert!(p.is_dirty());
+        p.force_clean = true;
+        assert!(!p.is_dirty());
+        assert_eq!(syntax_theme_names()[0], "OLED");
     }
 }

@@ -184,11 +184,13 @@ pub fn newline(buf: &Buffer, sel: Selection, ind: Indent, colon_indents: bool) -
     let closer_follows = opener
         .and_then(closer_for)
         .is_some_and(|close| after.trim_start().starts_with(close));
+    let in_indent = before.trim().is_empty();
     // Whitespace right after the caret would otherwise end up before the new
-    // line's content.
-    let after_ws = after.len() - after.trim_start_matches([' ', '\t']).len();
+    // line's content (unless the caret is inside the indentation, where the
+    // rest of the indentation moves down with the text).
+    let after_ws = if in_indent { 0 } else { after.len() - after.trim_start_matches([' ', '\t']).len() };
     let mut start = r.start;
-    if before.trim().is_empty() && after.trim().is_empty() {
+    if in_indent {
         // Don't leave trailing whitespace on the line we leave.
         start = ls;
     }
@@ -600,6 +602,15 @@ mod tests {
         let b = Buffer::new(t.into());
         assert_eq!(apply(t, &newline(&b, Selection::caret(1), SP4, false)), "a\nb");
         assert_eq!(apply(t, &newline(&b, Selection::new(0, 5), SP4, false)), "\n");
+        // Caret inside the indentation: the text keeps its indentation.
+        let t = "    foo";
+        let b = Buffer::new(t.into());
+        let p = newline(&b, Selection::caret(0), SP4, false);
+        assert_eq!(apply(t, &p), "\n    foo");
+        assert_eq!(p.sel, Selection::caret(1));
+        let p = newline(&b, Selection::caret(2), SP4, false);
+        assert_eq!(apply(t, &p), "\n    foo");
+        assert_eq!(p.sel, Selection::caret(3));
     }
 
     #[test]
