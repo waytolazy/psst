@@ -197,6 +197,53 @@ fn escape_is_left_alone_after_clicking_outside_the_window() {
 }
 
 #[test]
+fn a_focused_pane_does_not_keep_escape_from_the_window() {
+    // A terminal typically holds egui's keyboard focus the whole time.
+    let mut f = Fixture::new();
+    f.window.open = true;
+    let mut text = String::new();
+    let mut run = |f: &mut Fixture, events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0))),
+            events,
+            focused: true,
+            ..Default::default()
+        };
+        let (window, settings, themes) = (&mut f.window, &mut f.settings, &mut f.themes);
+        let output = f.ctx.run_ui(input, |ui| {
+            let pane = ui.add(egui::TextEdit::multiline(&mut text).lock_focus(true));
+            pane.request_focus();
+            window.ui(ui.ctx(), settings, themes);
+        });
+        output.drop_without_applying_deltas();
+    };
+    run(&mut f, Vec::new());
+    run(&mut f, Vec::new());
+    assert!(f.ctx.memory(|m| m.focused().is_some()), "the pane has focus");
+    run(&mut f, vec![key(Key::Escape)]);
+    assert!(!f.window.open);
+}
+
+#[test]
+fn flush_writes_pending_changes_at_once() {
+    let mut f = Fixture::new();
+    f.themes.save_user(Theme { name: "Mine".into(), ..Theme::oled() }).unwrap();
+    f.themes.user[0].bg = Hex::rgb(3, 2, 1);
+    f.window.theme_dirty = Some(("Mine".into(), Instant::now()));
+    f.settings.ui_scale = 1.25;
+    f.window.settings_dirty = Some(Instant::now());
+
+    f.window.flush(&f.settings, &mut f.themes);
+    assert_eq!(Settings::load_from(&f.settings_file()).ui_scale, 1.25);
+    assert_eq!(ThemeStore::load_from(f.themes.dir()).get("Mine").bg, Hex::rgb(3, 2, 1));
+
+    // Nothing pending: nothing is written.
+    std::fs::remove_file(f.settings_file()).unwrap();
+    f.window.flush(&f.settings, &mut f.themes);
+    assert!(!f.settings_file().exists());
+}
+
+#[test]
 fn clicking_the_nav_switches_sections() {
     let mut f = Fixture::new();
     f.window.open = true;

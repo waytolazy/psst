@@ -13,6 +13,7 @@ mod shortcuts;
 mod store;
 mod widgets;
 
+pub use dialogs::check_font;
 pub use store::{file_stem_for, themes_dir, ThemeStore};
 
 use crate::settings::Settings;
@@ -237,7 +238,8 @@ impl SettingsWindow {
         self.status = Some(Status { text, is_error: true, since: Instant::now() });
     }
 
-    /// Report a failed theme-store operation; `true` if it succeeded.
+    /// Unwrap the result of a save/load operation, showing the error (prefixed
+    /// with `what`) in the footer if it failed.
     fn check<T>(&mut self, what: &str, result: anyhow::Result<T>) -> Option<T> {
         match result {
             Ok(v) => Some(v),
@@ -248,26 +250,28 @@ impl SettingsWindow {
         }
     }
 
-    /// Write debounced changes whose delay has passed (or all of them, `now`).
-    fn persist(&mut self, ctx: &egui::Context, settings: &Settings, themes: &mut ThemeStore, now: bool) {
-        if let Some(since) = self.settings_dirty {
-            if now || since.elapsed() >= SAVE_DELAY {
-                self.settings_dirty = None;
-                let saved = match &self.save_path {
-                    Some(path) => settings.save_to(path),
-                    None => settings.save(),
-                };
-                self.check("Could not save settings", saved);
-            } else {
-                ctx.request_repaint_after(SAVE_DELAY.saturating_sub(since.elapsed()));
-            }
+    /// Write changes that are still waiting for their save delay right now.
+    /// The window does this itself when it closes; the app should call it
+    /// when quitting so that a change made just before is not lost.
+    pub fn flush(&mut self, settings: &Settings, themes: &mut ThemeStore) {
+        if self.settings_dirty.take().is_some() {
+            let saved = match &self.save_path {
+                Some(path) => settings.save_to(path),
+                None => settings.save(),
+            };
+            self.check("Could not save settings", saved);
         }
-        if let Some(since) = self.theme_dirty.as_ref().map(|(_, since)| *since) {
-            if now || since.elapsed() >= SAVE_DELAY {
-                self.flush_theme(themes);
-            } else {
-                ctx.request_repaint_after(SAVE_DELAY.saturating_sub(since.elapsed()));
-            }
+        self.flush_theme(themes);
+    }
+
+    /// Write debounced changes once their delay has passed (or at once, `now`).
+    fn persist(&mut self, ctx: &egui::Context, settings: &Settings, themes: &mut ThemeStore, now: bool) {
+        let pending = [self.settings_dirty, self.theme_dirty.as_ref().map(|(_, since)| *since)];
+        let Some(oldest) = pending.into_iter().flatten().min() else { return };
+        if now || oldest.elapsed() >= SAVE_DELAY {
+            self.flush(settings, themes);
+        } else {
+            ctx.request_repaint_after(SAVE_DELAY.saturating_sub(oldest.elapsed()));
         }
     }
 
@@ -370,9 +374,12 @@ impl SettingsWindow {
         let default_size = vec2(760.0, 560.0).min(room);
         let min_size = vec2(460.0, 300.0).min(room);
         // Sampled before drawing: a text field or popup that Esc is about to
-        // dismiss must not also close the window.
-        let keyboard_busy =
-            ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some()) || egui::Popup::is_any_open(ctx);
+        // dismiss must not also close the window. A focused widget in a pane
+        // (the background layer) is not ours and does not count.
+        let (focused, modal) = ctx.memory(|m| (m.focused(), m.top_modal_layer().is_some()));
+        let typing = focused
+            .is_some_and(|id| ctx.read_response(id).is_none_or(|r| r.layer_id.order != egui::Order::Background));
+        let keyboard_busy = typing || modal || egui::Popup::is_any_open(ctx);
 
         if self.status.as_ref().is_some_and(|s| !s.is_error && s.since.elapsed() >= STATUS_LIFETIME) {
             self.status = None;

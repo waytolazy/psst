@@ -224,15 +224,19 @@ impl PreviewPane {
     /// way out to the system browser. `problem` explains a failed webview.
     fn card(&self, ui: &mut egui::Ui, t: &Theme, rect: Rect, problem: Option<&str>) -> Option<Action> {
         let mut action = None;
-        let width = (rect.width() - 24.0).clamp(0.0, 400.0);
-        let height = (rect.height() - 24.0).clamp(0.0, if problem.is_some() { 250.0 } else { 210.0 });
-        if width < 120.0 || height < 80.0 {
+        let room = rect.shrink(12.0);
+        if room.width() < 120.0 || room.height() < 80.0 {
             return None;
         }
-        let card = Rect::from_center_size(rect.center(), vec2(width, height));
+        // The card is as tall as its content, which is only known after
+        // laying it out: center it using the height measured last frame.
+        let height_id = ui.scope_id().with("preview-card-height");
+        let measured = ui.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(210.0);
+        let size = vec2(room.width().min(400.0), measured.min(room.height()));
+        let card = Rect::from_center_size(rect.center(), size);
         let mut child = ui.new_child(UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Center)));
-        child.set_clip_rect(card.intersect(ui.clip_rect()));
-        egui::Frame::new()
+        child.set_clip_rect(room.intersect(ui.clip_rect()));
+        let frame = egui::Frame::new()
             .fill(t.pane_fill(t.panel))
             .stroke(Stroke::new(1.0, t.border.0))
             .corner_radius(8)
@@ -270,6 +274,11 @@ impl PreviewPane {
                     }
                 });
             });
+        let height = frame.response.rect.height();
+        if (height - measured).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(height_id, height));
+            ui.ctx().request_repaint();
+        }
         action
     }
 }
