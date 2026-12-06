@@ -918,7 +918,7 @@ impl PsstApp {
         }
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_space(crate::titlebar::LEADING_INSET);
+            ui.add_space(crate::titlebar::leading_inset(ui.ctx().zoom_factor()));
             let ws = &self.space().ws;
             let compact = ws.tabs.len() > 8;
             egui::ScrollArea::horizontal()
@@ -1716,7 +1716,8 @@ impl eframe::App for PsstApp {
         let t = self.theme.clone();
         let bar = |fill| egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 0));
 
-        crate::titlebar::place_traffic_lights(frame, crate::titlebar::BAR_HEIGHT);
+        // The bar is in egui points (scaled by the UI zoom); AppKit wants native points.
+        crate::titlebar::place_traffic_lights(frame, crate::titlebar::BAR_HEIGHT * ctx.zoom_factor());
         egui::Panel::top("tabbar")
             .exact_size(crate::titlebar::BAR_HEIGHT)
             .frame(bar(t.pane_fill(t.panel)))

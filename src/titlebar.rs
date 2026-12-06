@@ -9,17 +9,25 @@ pub const BAR_HEIGHT: f32 = 40.0;
 #[cfg(not(target_os = "macos"))]
 pub const BAR_HEIGHT: f32 = 36.0;
 
-/// Horizontal space the tab bar leaves free for the traffic lights.
+/// Horizontal space the tab bar leaves free for the traffic lights, in native
+/// (unzoomed) points.
 #[cfg(target_os = "macos")]
 pub const LEADING_INSET: f32 = 76.0;
 #[cfg(not(target_os = "macos"))]
 pub const LEADING_INSET: f32 = 0.0;
 
+/// The traffic lights ignore egui's zoom (the UI scale setting), so the gap
+/// left for them must grow as the zoom shrinks. Returns egui points.
+pub fn leading_inset(zoom: f32) -> f32 {
+    LEADING_INSET / zoom.max(0.1)
+}
+
 /// Left edge of the close button, in points.
 #[cfg(target_os = "macos")]
 const BUTTON_X: f64 = 16.0;
 
-/// Center the traffic lights vertically in a bar `bar_height` points tall.
+/// Center the traffic lights vertically in a bar `bar_height` native
+/// (unzoomed) points tall.
 /// AppKit re-lays out the buttons on resize, fullscreen and focus changes, so
 /// call this every frame. It only touches the views when they moved.
 #[cfg(target_os = "macos")]
@@ -64,3 +72,15 @@ pub fn place_traffic_lights(window: &dyn raw_window_handle::HasWindowHandle, bar
 /// No-op off macOS: the OS draws its own title bar.
 #[cfg(not(target_os = "macos"))]
 pub fn place_traffic_lights(_window: &dyn raw_window_handle::HasWindowHandle, _bar_height: f32) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inset_keeps_native_width_at_any_zoom() {
+        for zoom in [0.75, 1.0, 1.5, 2.0] {
+            assert!((leading_inset(zoom) * zoom - LEADING_INSET).abs() < 1e-3);
+        }
+    }
+}
