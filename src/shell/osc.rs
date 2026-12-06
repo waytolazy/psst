@@ -216,14 +216,31 @@ impl OscScanner {
                 }
             }
             b"1337" => self.iterm(rest?),
-            // ConEmu / Windows Terminal: OSC 9 ; 9 ; "<cwd>"
             b"9" => {
-                let path = rest?.strip_prefix(b"9;")?;
-                let path = path
-                    .strip_prefix(b"\"")
-                    .and_then(|p| p.strip_suffix(b"\""))
-                    .unwrap_or(path);
-                cwd_event(path.to_vec())
+                let rest = rest?;
+                // ConEmu / Windows Terminal: OSC 9 ; 9 ; "<cwd>"
+                if let Some(path) = rest.strip_prefix(b"9;") {
+                    let path = path
+                        .strip_prefix(b"\"")
+                        .and_then(|p| p.strip_suffix(b"\""))
+                        .unwrap_or(path);
+                    return cwd_event(path.to_vec());
+                }
+                // Other ConEmu commands are numeric (`9;4;1;50` progress, ...).
+                if is_conemu_command(rest) {
+                    return None;
+                }
+                // iTerm2 notification: OSC 9 ; <body>
+                notify_event(None, rest)
+            }
+            // rxvt / Ghostty / WezTerm: OSC 777 ; notify ; <title> ; <body>
+            b"777" => {
+                let rest = rest?.strip_prefix(b"notify;")?;
+                let (title, body) = split_once(rest, b';');
+                match body {
+                    Some(body) => notify_event(Some(title), body),
+                    None => notify_event(None, title),
+                }
             }
             _ => None,
         }
@@ -249,6 +266,33 @@ impl OscScanner {
             None => LocalHosts::system_contains(host),
         }
     }
+}
+
+/// `OSC 9 ; <digits> [; ...]` is a ConEmu command, not a notification.
+fn is_conemu_command(rest: &[u8]) -> bool {
+    let (head, _) = split_once(rest, b';');
+    !head.is_empty() && head.iter().all(u8::is_ascii_digit)
+}
+
+/// Longest notification text kept (they end up in a toast).
+const MAX_NOTIFY_CHARS: usize = 300;
+
+fn notify_text(bytes: &[u8]) -> String {
+    let s: String = String::from_utf8_lossy(bytes)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_NOTIFY_CHARS)
+        .collect();
+    s.trim().to_string()
+}
+
+fn notify_event(title: Option<&[u8]>, body: &[u8]) -> Option<ShellEvent> {
+    let title = title.map(notify_text).filter(|t| !t.is_empty());
+    let body = notify_text(body);
+    if body.is_empty() && title.is_none() {
+        return None;
+    }
+    Some(ShellEvent::Notify { title, body })
 }
 
 fn split_once(bytes: &[u8], sep: u8) -> (&[u8], Option<&[u8]>) {
@@ -562,6 +606,31 @@ mod tests {
     }
 
     #[test]
+    fn notifications() {
+        let n = |title: Option<&str>, body: &str| ShellEvent::Notify {
+            title: title.map(str::to_string),
+            body: body.to_string(),
+        };
+        assert_eq!(feed_all(b"\x1b]9;Claude needs your input\x07"), vec![n(None, "Claude needs your input")]);
+        assert_eq!(
+            feed_all(b"\x1b]777;notify;Codex;Task done\x1b\\"),
+            vec![n(Some("Codex"), "Task done")]
+        );
+        // Body may contain ';', title-only form, control chars stripped.
+        assert_eq!(feed_all(b"\x1b]777;notify;T;a;b\x07"), vec![n(Some("T"), "a;b")]);
+        assert_eq!(feed_all(b"\x1b]777;notify;Only\x07"), vec![n(None, "Only")]);
+        assert_eq!(feed_all(b"\x1b]9;a\x01b \x07"), vec![n(None, "ab")]);
+        // Not ConEmu commands: text that merely starts with a digit.
+        assert_eq!(feed_all(b"\x1b]9;3 tests failed\x07"), vec![n(None, "3 tests failed")]);
+        // Very long bodies are capped.
+        let long = format!("\x1b]9;{}\x07", "x".repeat(2000));
+        match feed_all(long.as_bytes()).as_slice() {
+            [ShellEvent::Notify { body, .. }] => assert_eq!(body.chars().count(), MAX_NOTIFY_CHARS),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
     fn garbage_and_unknown_sequences() {
         assert_eq!(
             feed_all(b"\x1b]\x07\x1b];\x07\x1b]133\x07\x1b]133;\x07\x1b]133;Z\x07"),
@@ -572,7 +641,7 @@ mod tests {
             vec![]
         );
         assert_eq!(
-            feed_all(b"\x1b]9;4;1;50\x07\x1b]9;hello\x07\x1b]9;9;\x07\x1b]1337;Foo=1\x07"),
+            feed_all(b"\x1b]9;4;1;50\x07\x1b]9;12\x07\x1b]9;9;\x07\x1b]1337;Foo=1\x07\x1b]9;\x07\x1b]777;notify;;\x07"),
             vec![]
         );
         assert_eq!(

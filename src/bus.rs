@@ -59,6 +59,8 @@ pub enum AppCommand {
     /// Open a URL or file in the OS default application.
     OpenExternal(String),
     CloseActivePane,
+    /// Switch to `space` and focus pane `pane` there.
+    FocusPane { space: usize, pane: u64 },
 }
 
 impl AppCommand {
@@ -126,6 +128,15 @@ pub trait PaneView: std::any::Any {
     }
     /// Called on frames where the pane is not drawn (hidden tab).
     fn on_hidden(&mut self) {}
+    /// Something happened while the user wasn't looking (bell, agent
+    /// notification): the tab shows a dot until the pane is focused.
+    fn needs_attention(&self) -> bool {
+        false
+    }
+    /// Next notification text to show as a toast (agents waiting for input…).
+    fn take_notification(&mut self) -> Option<String> {
+        None
+    }
     /// Called right before the pane is dropped.
     fn on_close(&mut self) {}
     fn on_path_renamed(&mut self, _from: &Path, _to: &Path) {}

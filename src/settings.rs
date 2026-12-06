@@ -4,6 +4,7 @@
 //! - Linux:   ~/.config/terax-rs/settings.toml
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const APP_DIR: &str = "terax-rs";
@@ -200,6 +201,9 @@ pub struct Settings {
     pub editor: EditorSettings,
     pub lsp: LspSettings,
     pub explorer: ExplorerSettings,
+    /// Agent launcher start commands that differ from the defaults, by agent
+    /// id ("claude", "pi", ...).
+    pub agent_commands: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -215,6 +219,7 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             lsp: LspSettings::default(),
             explorer: ExplorerSettings::default(),
+            agent_commands: BTreeMap::new(),
         }
     }
 }

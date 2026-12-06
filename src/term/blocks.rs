@@ -117,7 +117,7 @@ impl BlockTracker {
                     self.statuses.insert(id, *exit_code);
                 }
             }
-            ShellEvent::Cwd(_) => {}
+            ShellEvent::Cwd(_) | ShellEvent::Notify { .. } => {}
         }
     }
 

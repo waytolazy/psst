@@ -13,7 +13,9 @@ use crate::settings::Settings;
 use crate::settings_ui::{SettingsWindow, ThemeStore};
 use crate::shell::{self, ShellProfile};
 use crate::spaces::{self, SpaceState, SpacesFile};
-use crate::term::TerminalPane;
+use crate::agents::{self, LaunchRequest, Launcher, LauncherOutcome};
+use crate::term::{SpawnExtras, TerminalPane};
+use crate::workspace::TabLabel;
 use crate::theme::Theme;
 use crate::workspace::{PaneId, Workspace};
 use egui::{Align, Color32, Key, Layout, Modifiers, RichText, Sense, Stroke, Vec2};
@@ -71,6 +73,15 @@ pub struct TeraxApp {
     confirm: Option<Confirm>,
     rename_space: Option<String>,
     preview_prompt: Option<String>,
+    /// "+" → Editor: name of the file to create (relative to the root).
+    new_file_prompt: Option<String>,
+    launcher: Launcher,
+    launcher_open: bool,
+    /// The click that opened the launcher must not count as a click outside it.
+    launcher_just_opened: bool,
+    /// Where the "+" button was drawn (the launcher anchors to it).
+    plus_rect: egui::Rect,
+    plus_popup_id: egui::Id,
     profiles: Vec<ShellProfile>,
     dev_servers_seen: HashSet<String>,
     bg: Option<BgImage>,
@@ -181,6 +192,12 @@ impl TeraxApp {
             confirm: None,
             rename_space: None,
             preview_prompt: None,
+            new_file_prompt: None,
+            launcher: Launcher::default(),
+            launcher_open: false,
+            launcher_just_opened: false,
+            plus_rect: egui::Rect::NOTHING,
+            plus_popup_id: egui::Id::NULL,
             profiles,
             dev_servers_seen: HashSet::new(),
             bg: None,
@@ -430,6 +447,10 @@ impl TeraxApp {
         let k = |key: &str| shortcut_label(p, key);
         let mut v = vec![
             PaletteItem::new("New Terminal Tab", k("T"), AppAction::NewTerminal),
+            PaletteItem::new("Launch Agents…", "", AppAction::LaunchAgents),
+            PaletteItem::new("New Blocks Terminal", "", AppAction::NewBlocksTerminal),
+            PaletteItem::new("New Privacy Terminal", "", AppAction::NewPrivateTerminal),
+            PaletteItem::new("New File…", "", AppAction::NewFile),
             PaletteItem::new("Split Right", k("D"), AppAction::SplitRight),
             PaletteItem::new("Split Down", if cfg!(target_os = "macos") { shortcut_label(p | Modifiers::SHIFT, "D") } else { k("E") }, AppAction::SplitDown),
             PaletteItem::new("Close Pane", k("W"), AppAction::ClosePane),
@@ -518,6 +539,14 @@ impl TeraxApp {
                 self.apply_theme(egui_ctx);
                 self.persist_settings();
             }
+            AppAction::LaunchAgents => self.open_launcher(),
+            AppAction::NewBlocksTerminal => {
+                self.new_terminal_tab(egui_ctx, SpawnExtras { input_bar: Some(true), ..Default::default() })
+            }
+            AppAction::NewPrivateTerminal => {
+                self.new_terminal_tab(egui_ctx, SpawnExtras { private: true, ..Default::default() })
+            }
+            AppAction::NewFile => self.new_file_prompt = Some(String::new()),
             AppAction::Quit => egui_ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }
@@ -698,6 +727,12 @@ impl TeraxApp {
                         self.request_close_pane(id);
                     }
                 }
+                AppCommand::FocusPane { space, pane } => {
+                    if space < self.spaces.len() && self.spaces[space].ws.pane(pane).is_some() {
+                        self.switch_space(space);
+                        self.space_mut().ws.focus(pane);
+                    }
+                }
             }
         }
     }
@@ -705,7 +740,13 @@ impl TeraxApp {
     // ------------------------------------------------------------------ shortcuts
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.palette.open || self.confirm.is_some() || self.rename_space.is_some() || self.preview_prompt.is_some() {
+        if self.palette.open
+            || self.confirm.is_some()
+            || self.rename_space.is_some()
+            || self.preview_prompt.is_some()
+            || self.new_file_prompt.is_some()
+            || self.launcher_open
+        {
             return;
         }
         let p = primary();
@@ -851,9 +892,9 @@ impl TeraxApp {
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         for i in 0..ws.tabs.len() {
-                            let (title, ic, dirty) = ws.tab_title(i);
+                            let label = ws.tab_title(i);
                             let active = i == ws.active_tab;
-                            let r = tab_button(ui, &t, ic, &title, active, dirty, i);
+                            let r = tab_button(ui, &t, &label, active, i);
                             if r.clicked {
                                 select = Some(i);
                             }
@@ -866,18 +907,15 @@ impl TeraxApp {
                         }
                     });
                 });
-            if icon_button(ui, &t, icon::PLUS, "New terminal").clicked() {
-                self.cmds.push(AppCommand::OpenTerminal { cwd: None, profile: None });
+            let plus = icon_button(ui, &t, icon::PLUS, "New tab");
+            self.plus_rect = plus.rect;
+            self.plus_popup_id = egui::Popup::default_response_id(&plus);
+            if plus.clicked() && self.launcher_open {
+                // Clicking "+" while the launcher is up just closes it.
+                self.launcher_open = false;
+                egui::Popup::close_all(ui.ctx());
             }
-            let resp = icon_button(ui, &t, icon::CARET_DOWN, "Choose shell");
-            egui::Popup::menu(&resp).show(|ui| {
-                ui.set_min_width(180.0);
-                for p in self.profiles.clone() {
-                    if ui.button(&p.name).clicked() {
-                        self.cmds.push(AppCommand::OpenTerminal { cwd: None, profile: Some(p.id.clone()) });
-                    }
-                }
-            });
+            egui::Popup::menu(&plus).show(|ui| self.new_tab_menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, &t, icon::GEAR_SIX, "Settings").clicked() {
                     self.settings_win.open = true;
@@ -898,6 +936,172 @@ impl TeraxApp {
         }
         if let Some(i) = close {
             self.confirm_or(Confirm::CloseTab(i));
+        }
+    }
+
+    /// The "+" menu (mirrors Terax): Terminal, Blocks, Agents ▸, Privacy,
+    /// Editor, Preview, Git Graph, plus a shell picker.
+    fn new_tab_menu(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme.clone();
+        ui.set_width(230.0);
+        let p = primary();
+        let item = |ui: &mut egui::Ui, ic: &str, label: &str, hint: &str| {
+            let mut job = egui::text::LayoutJob::default();
+            let fmt = |color: Color32| egui::TextFormat { color, font_id: egui::FontId::proportional(13.0), ..Default::default() };
+            job.append(&format!("{ic}   {label}"), 0.0, fmt(t.text.0));
+            let r = ui.add(egui::Button::new(job).frame(false).min_size(Vec2::new(ui.available_width(), 24.0)));
+            if !hint.is_empty() {
+                ui.painter().text(
+                    r.rect.right_center() - Vec2::new(6.0, 0.0),
+                    egui::Align2::RIGHT_CENTER,
+                    hint,
+                    egui::FontId::proportional(11.0),
+                    t.text_faint.0,
+                );
+            }
+            r
+        };
+        if item(ui, icon::TERMINAL_WINDOW, "Terminal", &shortcut_label(p, "T")).clicked() {
+            self.cmds.push(AppCommand::OpenTerminal { cwd: None, profile: None });
+        }
+        if item(ui, icon::ROWS, "Blocks", "").on_hover_text("Terminal with the editor-like command input").clicked() {
+            self.new_terminal_tab(ui.ctx(), SpawnExtras { input_bar: Some(true), ..Default::default() });
+        }
+        if item(ui, icon::ROBOT, "Agents", icon::CARET_RIGHT).on_hover_text("Launch coding agents in a split grid").clicked() {
+            self.open_launcher();
+        }
+        if item(ui, icon::DETECTIVE, "Privacy", "").on_hover_text("No shell history, not saved in spaces").clicked() {
+            self.new_terminal_tab(ui.ctx(), SpawnExtras { private: true, ..Default::default() });
+        }
+        if item(ui, icon::FILE_PLUS, "Editor", "").on_hover_text("Create a new file and edit it").clicked() {
+            self.new_file_prompt = Some(String::new());
+        }
+        if item(ui, icon::GLOBE, "Preview", "").clicked() {
+            self.preview_prompt = Some("http://localhost:3000".into());
+        }
+        if item(ui, icon::GIT_COMMIT, "Git Graph", "").clicked() {
+            self.cmds.push(AppCommand::OpenGitHistory);
+        }
+        if self.profiles.len() > 1 {
+            ui.separator();
+            ui.menu_button(format!("{}   Shell", icon::LIST), |ui| {
+                ui.set_min_width(180.0);
+                for prof in self.profiles.clone() {
+                    if ui.button(&prof.name).clicked() {
+                        self.cmds.push(AppCommand::OpenTerminal { cwd: None, profile: Some(prof.id.clone()) });
+                    }
+                }
+            });
+        }
+    }
+
+    fn open_launcher(&mut self) {
+        self.launcher.open(&self.settings);
+        self.launcher_open = true;
+        self.launcher_just_opened = true;
+    }
+
+    /// New terminal tab with extra options (privacy, input bar).
+    fn new_terminal_tab(&mut self, egui_ctx: &egui::Context, extras: SpawnExtras) {
+        let cwd = self.active_terminal_cwd().unwrap_or_else(|| self.root().to_path_buf());
+        let prof = self.profile(None);
+        match TerminalPane::spawn_with(&prof, Some(&cwd), None, &extras, &self.settings, egui_ctx) {
+            Ok(term) => {
+                self.space_mut().ws.add_tab(Box::new(term));
+            }
+            Err(e) => self.notify(NotifyKind::Error, format!("Could not start {}: {e:#}", prof.name)),
+        }
+    }
+
+    /// Open a tab split into `instances` terminals, each running the agent's
+    /// start command.
+    fn launch_agents(&mut self, egui_ctx: &egui::Context, req: &LaunchRequest) {
+        let cwd = self.active_terminal_cwd().unwrap_or_else(|| self.root().to_path_buf());
+        let prof = self.profile(None);
+        let mut panes: Vec<Box<dyn PaneView>> = Vec::new();
+        let mut error = None;
+        for _ in 0..req.instances.clamp(1, agents::MAX_INSTANCES) {
+            match TerminalPane::spawn_with(&prof, Some(&cwd), Some(&req.command), &SpawnExtras::default(), &self.settings, egui_ctx) {
+                Ok(term) => panes.push(Box::new(term)),
+                Err(e) => error = Some(e),
+            }
+        }
+        if let Some(e) = error {
+            self.notify(NotifyKind::Error, format!("Could not start {}: {e:#}", prof.name));
+        }
+        if !panes.is_empty() {
+            let title = agents::group_title(&req.agent, panes.len());
+            self.space_mut().ws.add_grid_tab(panes, Some(title));
+        }
+    }
+
+    /// Draw the agent launcher popover under the "+" button.
+    fn launcher_ui(&mut self, ctx: &egui::Context) {
+        if !self.launcher_open {
+            return;
+        }
+        let t = self.theme.clone();
+        let mut changed = false;
+        let mut outcome = LauncherOutcome::None;
+        let area = egui::Area::new(egui::Id::unique("agent-launcher"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(self.plus_rect.left_bottom() + Vec2::new(0.0, 6.0))
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(t.panel.0)
+                    .stroke(Stroke::new(1.0, t.border.0))
+                    .corner_radius(12)
+                    .inner_margin(10)
+                    .show(ui, |ui| outcome = self.launcher.ui(ui, &t, &mut self.settings, &mut changed));
+            });
+        if changed {
+            self.persist_settings();
+        }
+        let just_opened = std::mem::take(&mut self.launcher_just_opened);
+        if !just_opened
+            && area.response.clicked_elsewhere()
+            && !self.plus_rect.contains(ctx.input(|i| i.pointer.interact_pos()).unwrap_or_default())
+        {
+            outcome = LauncherOutcome::Close;
+        }
+        match outcome {
+            LauncherOutcome::None => {}
+            LauncherOutcome::Close => self.launcher_open = false,
+            LauncherOutcome::Back => {
+                self.launcher_open = false;
+                egui::Popup::open_id(ctx, self.plus_popup_id);
+            }
+            LauncherOutcome::Launch(req) => {
+                self.launcher_open = false;
+                self.launch_agents(ctx, &req);
+            }
+        }
+    }
+
+    /// Create `name` (relative to the workspace root) and open it.
+    fn create_and_open(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let path = self.root().join(name);
+        let result = (|| -> std::io::Result<()> {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => Ok(()),
+                // Already there: just open it.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
+                Err(e) => Err(e),
+            }
+        })();
+        match result {
+            Ok(()) => {
+                self.cmds.push(AppCommand::OpenFile(path));
+                self.cmds.push(AppCommand::RefreshGit);
+            }
+            Err(e) => self.notify(NotifyKind::Error, format!("Cannot create {name}: {e}")),
         }
     }
 
@@ -1154,6 +1358,27 @@ impl TeraxApp {
             }
         }
 
+        if let Some(mut name) = self.new_file_prompt.take() {
+            let mut done = None;
+            egui::Modal::new(egui::Id::unique("new_file_prompt")).frame(frame).show(ctx, |ui| {
+                ui.label("New file");
+                ui.label(RichText::new("Path relative to the workspace root; folders are created.").small().color(t.text_faint.0));
+                let r = ui.add(egui::TextEdit::singleline(&mut name).hint_text("src/notes.md").desired_width(320.0));
+                r.request_focus();
+                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                    done = Some(true);
+                }
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    done = Some(false);
+                }
+            });
+            match done {
+                Some(true) => self.create_and_open(&name),
+                Some(false) => {}
+                None => self.new_file_prompt = Some(name),
+            }
+        }
+
         if let Some(mut url) = self.preview_prompt.take() {
             let mut done = None;
             egui::Modal::new(egui::Id::unique("preview_prompt")).frame(frame).show(ctx, |ui| {
@@ -1253,8 +1478,9 @@ struct TabResp {
 #[derive(Clone, Copy)]
 struct TabDrag(usize);
 
-fn tab_button(ui: &mut egui::Ui, t: &Theme, ic: &str, title: &str, active: bool, dirty: bool, index: usize) -> TabResp {
+fn tab_button(ui: &mut egui::Ui, t: &Theme, tab: &TabLabel, active: bool, index: usize) -> TabResp {
     let font = egui::FontId::proportional(12.5);
+    let (ic, title, dirty) = (tab.icon, tab.title.as_str(), tab.dirty);
     let label = if ic.is_empty() { title.to_string() } else { format!("{ic}  {title}") };
     let galley = ui.painter().layout_no_wrap(label, font, if active { t.text.0 } else { t.text_dim.0 });
     let w = (galley.size().x + 40.0).clamp(90.0, 240.0);
@@ -1263,7 +1489,14 @@ fn tab_button(ui: &mut egui::Ui, t: &Theme, ic: &str, title: &str, active: bool,
     if active || hovered {
         ui.painter().rect_filled(rect, 5.0, if active { t.surface_active.0 } else { t.surface.0 });
     }
-    let text_rect = egui::Rect::from_min_max(rect.min + Vec2::new(10.0, 0.0), rect.max - Vec2::new(24.0, 0.0));
+    // Attention: a bright dot at the left edge (bell / agent waiting).
+    let lead = if tab.attention {
+        ui.painter().circle_filled(egui::pos2(rect.left() + 8.0, rect.center().y), 3.0, t.accent.0);
+        16.0
+    } else {
+        10.0
+    };
+    let text_rect = egui::Rect::from_min_max(rect.min + Vec2::new(lead, 0.0), rect.max - Vec2::new(24.0, 0.0));
     ui.painter().with_clip_rect(text_rect).galley(
         egui::pos2(text_rect.left(), rect.center().y - galley.size().y / 2.0),
         galley,
@@ -1317,6 +1550,30 @@ impl eframe::App for TeraxApp {
             self.save_spaces();
             self.last_save = Instant::now();
         }
+        // Notifications from panes (agents waiting for input, finished
+        // tasks): a toast that can jump to the pane, and a dock bounce /
+        // taskbar flash when the window isn't focused.
+        let mut pinged = false;
+        for si in 0..self.spaces.len() {
+            let ids = self.spaces[si].ws.pane_ids();
+            for id in ids {
+                let ws = &mut self.spaces[si].ws;
+                let Some(msg) = ws.pane_mut(id).and_then(|p| p.take_notification()) else { continue };
+                let tab = ws.tab_of(id).map(|ti| ws.tab_title(ti).title).unwrap_or_default();
+                let text = if tab.is_empty() { msg } else { format!("{tab}: {msg}") };
+                self.toasts.push(Toast {
+                    text,
+                    kind: NotifyKind::Info,
+                    born: Instant::now(),
+                    action: Some(("Show".into(), AppCommand::FocusPane { space: si, pane: id })),
+                });
+                pinged = true;
+            }
+        }
+        if pinged && !ctx.input(|i| i.viewport().focused.unwrap_or(true)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+        }
+
         // Close panes whose shell exited.
         for sp in &mut self.spaces {
             let exited: Vec<PaneId> = sp
@@ -1438,6 +1695,7 @@ impl eframe::App for TeraxApp {
             let root = self.root().to_path_buf();
             self.lsp.configure(&self.settings.lsp, &root);
         }
+        self.launcher_ui(&ctx);
         self.dialogs(&ctx);
         self.toasts_ui(&ctx);
         self.dispatch(&ctx);

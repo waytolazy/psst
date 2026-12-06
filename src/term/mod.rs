@@ -192,6 +192,37 @@ pub struct TerminalPane {
     /// Drop the next `Event::Text` (its key was already encoded).
     suppress_text: bool,
     block_above: BlockAboveCache,
+    /// A bell or notification arrived while the pane wasn't being looked at.
+    attention: bool,
+    /// Notification texts waiting for the app to show (`take_notification`).
+    notifications: Vec<String>,
+    /// The pane was the active, visible pane last frame.
+    looking: bool,
+    /// Privacy terminal: shell history off, never restored by spaces.
+    private: bool,
+}
+
+/// Optional behaviour for [`TerminalPane::spawn_with`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpawnExtras {
+    /// Privacy terminal: the shell keeps no history file and the pane is not
+    /// saved in spaces.
+    pub private: bool,
+    /// Force the command input bar on/off for this pane ("Blocks" tabs).
+    pub input_bar: Option<bool>,
+}
+
+/// Environment that turns shell history persistence off. The shell
+/// integration scripts also honour `TERAX_PRIVATE` after the user's rc files
+/// ran (which commonly set `HISTFILE` again).
+fn private_env() -> [(String, String); 3] {
+    [
+        ("TERAX_PRIVATE".into(), "1".into()),
+        // bash/zsh without integration: an empty HISTFILE disables saving.
+        ("HISTFILE".into(), String::new()),
+        // fish reads this at startup.
+        ("fish_private_mode".into(), "1".into()),
+    ]
 }
 
 impl TerminalPane {
@@ -205,7 +236,23 @@ impl TerminalPane {
         settings: &Settings,
         egui_ctx: &egui::Context,
     ) -> anyhow::Result<Self> {
-        let spec = crate::shell::prepare_launch(profile, cwd, settings.terminal.shell_integration, initial_command)?;
+        Self::spawn_with(profile, cwd, initial_command, &SpawnExtras::default(), settings, egui_ctx)
+    }
+
+    /// [`Self::spawn`] with extra options (privacy mode, input bar).
+    pub fn spawn_with(
+        profile: &ShellProfile,
+        cwd: Option<&Path>,
+        initial_command: Option<&str>,
+        extras: &SpawnExtras,
+        settings: &Settings,
+        egui_ctx: &egui::Context,
+    ) -> anyhow::Result<Self> {
+        let mut spec =
+            crate::shell::prepare_launch(profile, cwd, settings.terminal.shell_integration, initial_command)?;
+        if extras.private {
+            spec.env.extend(private_env());
+        }
         let size = GridSize { cols: 80, rows: 24 };
         let repaint_ctx = egui_ctx.clone();
         let (pty, reader) =
@@ -247,7 +294,7 @@ impl TerminalPane {
             search: SearchState::default(),
             search_rect: None,
             input_bar: InputBar::default(),
-            input_bar_override: None,
+            input_bar_override: extras.input_bar,
             hover: None,
             preedit: String::new(),
             bell_at: None,
@@ -255,7 +302,24 @@ impl TerminalPane {
             was_focused: false,
             suppress_text: false,
             block_above: None,
+            attention: false,
+            notifications: Vec::new(),
+            looking: false,
+            private: extras.private,
         })
+    }
+
+    /// Show/hide the command input bar for this pane.
+    pub fn set_input_bar(&mut self, on: bool) {
+        self.input_bar_override = Some(on);
+        if on {
+            self.input_bar.focus_request = true;
+        }
+    }
+
+    /// Privacy terminal (no history file, not restored by spaces).
+    pub fn is_private(&self) -> bool {
+        self.private
     }
 
     /// Paste text into the shell (bracketed paste when the app enabled it).
@@ -359,7 +423,26 @@ impl TerminalPane {
                         self.shared.writer.write(fmt(&text).into_bytes());
                     }
                 }
-                UiEvent::Bell => self.bell_at = Some(Instant::now()),
+                UiEvent::Bell => {
+                    self.bell_at = Some(Instant::now());
+                    if !self.looking {
+                        self.attention = true;
+                    }
+                }
+                UiEvent::Notify { title, body } => {
+                    if !self.looking {
+                        self.attention = true;
+                        let text = match title {
+                            Some(t) if !body.is_empty() => format!("{t}: {body}"),
+                            Some(t) => t,
+                            None => body,
+                        };
+                        // Bounded: a chatty program must not grow this forever.
+                        if self.notifications.len() < 8 {
+                            self.notifications.push(text);
+                        }
+                    }
+                }
                 UiEvent::DevServer(url) => match ctx.as_deref_mut() {
                     Some(c) => {
                         if c.settings.detect_dev_servers {
@@ -977,10 +1060,18 @@ impl PaneView for TerminalPane {
     }
 
     fn icon(&self) -> &'static str {
-        egui_phosphor::regular::TERMINAL_WINDOW
+        if self.private {
+            egui_phosphor::regular::DETECTIVE
+        } else {
+            egui_phosphor::regular::TERMINAL_WINDOW
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut Ctx, active: bool) -> bool {
+        self.looking = active;
+        if active {
+            self.attention = false;
+        }
         self.process_events(Some(ctx));
         self.sync_settings(ctx.settings, ctx.theme);
         self.check_sync_timeout();
@@ -1278,7 +1369,16 @@ impl PaneView for TerminalPane {
         }
     }
 
+    fn needs_attention(&self) -> bool {
+        self.attention
+    }
+
+    fn take_notification(&mut self) -> Option<String> {
+        (!self.notifications.is_empty()).then(|| self.notifications.remove(0))
+    }
+
     fn on_hidden(&mut self) {
+        self.looking = false;
         self.process_events(None);
         self.selecting = false;
         self.hover = None;
@@ -1291,6 +1391,9 @@ impl PaneView for TerminalPane {
     }
 
     fn state(&self) -> Option<PaneState> {
+        if self.private {
+            return None;
+        }
         Some(PaneState::Terminal { cwd: self.cwd(), profile: Some(self.profile.id.clone()) })
     }
 
@@ -1367,6 +1470,44 @@ mod tests {
         assert_eq!(p.term.lock().screen_lines(), 13);
         p.send_text("stty size\n");
         assert!(wait_for(&p, "13 57"), "{}", screen_text(&p));
+        p.on_close();
+    }
+
+    #[test]
+    fn notifications_and_bell_raise_attention_while_hidden() {
+        let ctx = egui::Context::default();
+        let mut p = TerminalPane::spawn(&sh(), None, None, &settings(), &ctx).unwrap();
+        assert!(!p.needs_attention());
+        p.send_text("printf '\\033]9;Claude needs your input\\007\\033]777;notify;Codex;done\\007'; echo sent-notes\n");
+        assert!(wait_for(&p, "sent-notes"), "{}", screen_text(&p));
+        // The pane isn't visible: events are processed in `on_hidden`.
+        p.on_hidden();
+        assert!(p.needs_attention());
+        assert_eq!(p.take_notification().as_deref(), Some("Claude needs your input"));
+        assert_eq!(p.take_notification().as_deref(), Some("Codex: done"));
+        assert_eq!(p.take_notification(), None);
+
+        // A bell alone raises attention but queues no toast.
+        p.attention = false;
+        p.send_text("printf '\\007'; echo rang\n");
+        assert!(wait_for(&p, "rang"));
+        p.on_hidden();
+        assert!(p.needs_attention());
+        assert_eq!(p.take_notification(), None);
+        p.on_close();
+    }
+
+    #[test]
+    fn private_terminals_are_not_restored_and_keep_no_history() {
+        let ctx = egui::Context::default();
+        let extras = SpawnExtras { private: true, input_bar: Some(true) };
+        let mut p = TerminalPane::spawn_with(&sh(), None, None, &extras, &settings(), &ctx).unwrap();
+        assert!(p.is_private());
+        assert_eq!(p.state(), None, "never saved in spaces");
+        assert_eq!(p.icon(), egui_phosphor::regular::DETECTIVE);
+        assert_eq!(p.input_bar_override, Some(true));
+        p.send_text("echo \"hist=[$HISTFILE] priv=$TERAX_PRIVATE\"\n");
+        assert!(wait_for(&p, "hist=[] priv=1"), "{}", screen_text(&p));
         p.on_close();
     }
 

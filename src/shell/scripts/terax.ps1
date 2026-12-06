@@ -115,6 +115,13 @@ if ($global:__terax.Usable -and -not $global:__terax.Installed) {
     }
 }
 
+# A Terax privacy tab keeps no PSReadLine history file.
+if ($env:TERAX_PRIVATE) {
+    if (Get-Command Set-PSReadLineOption -ErrorAction Ignore) {
+        Set-PSReadLineOption -HistorySaveStyle SaveNothing
+    }
+}
+
 # Terax passes a command to run at startup (e.g. a task) in TERAX_INIT_COMMAND.
 if ($global:__terax.Init) {
     if ($global:__terax.Installed) {

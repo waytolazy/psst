@@ -73,6 +73,21 @@ pub struct Tab {
     pub active: PaneId,
     /// Pane maximized within the tab (others hidden).
     pub zoomed: Option<PaneId>,
+    /// Fixed title (e.g. "Claude × 2" for an agent group); otherwise the
+    /// active pane's title is used. Not persisted: restored panes are plain
+    /// shells, so the label would be misleading.
+    pub title: Option<String>,
+}
+
+/// What the tab bar shows for a tab.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabLabel {
+    pub title: String,
+    pub icon: &'static str,
+    /// Some pane has unsaved changes.
+    pub dirty: bool,
+    /// Some pane wants attention (bell / agent notification).
+    pub attention: bool,
 }
 
 impl Tab {
@@ -132,7 +147,7 @@ impl Workspace {
     pub fn add_tab(&mut self, pane: Box<dyn PaneView>) -> PaneId {
         let id = self.alloc(pane);
         let at = if self.tabs.is_empty() { 0 } else { self.active_tab + 1 };
-        self.tabs.insert(at, Tab { root: Node::Leaf(id), active: id, zoomed: None });
+        self.tabs.insert(at, Tab { root: Node::Leaf(id), active: id, zoomed: None, title: None });
         self.active_tab = at;
         self.note_focus(id);
         id
@@ -325,16 +340,59 @@ impl Workspace {
         }
     }
 
-    pub fn tab_title(&self, ti: usize) -> (String, &'static str, bool) {
-        let Some(tab) = self.tabs.get(ti) else { return (String::new(), "", false) };
-        let Some(p) = self.panes.get(&tab.active) else { return (String::new(), "", false) };
-        let n = tab.panes().len();
-        let dirty = tab.panes().iter().any(|id| self.panes.get(id).is_some_and(|p| p.is_dirty()));
-        let mut title = p.title();
-        if n > 1 {
-            title = format!("{title} +{}", n - 1);
+    pub fn tab_title(&self, ti: usize) -> TabLabel {
+        let empty = TabLabel { title: String::new(), icon: "", dirty: false, attention: false };
+        let Some(tab) = self.tabs.get(ti) else { return empty };
+        let Some(p) = self.panes.get(&tab.active) else { return empty };
+        let ids = tab.panes();
+        let any = |f: &dyn Fn(&dyn PaneView) -> bool| ids.iter().any(|id| self.panes.get(id).is_some_and(|p| f(&**p)));
+        let title = match &tab.title {
+            Some(t) => t.clone(),
+            None if ids.len() > 1 => format!("{} +{}", p.title(), ids.len() - 1),
+            None => p.title(),
+        };
+        TabLabel {
+            title,
+            icon: p.icon(),
+            dirty: any(&|p| p.is_dirty()),
+            attention: any(&|p| p.needs_attention()),
         }
-        (title, p.icon(), dirty)
+    }
+
+    /// Open a new tab holding `panes` (1 to 4) in a grid: 2 side by side,
+    /// 3 = one left + two stacked right, 4 = 2×2. Returns the pane ids.
+    pub fn add_grid_tab(&mut self, panes: Vec<Box<dyn PaneView>>, title: Option<String>) -> Vec<PaneId> {
+        let ids: Vec<PaneId> = panes.into_iter().map(|p| self.alloc(p)).collect();
+        let leaf = |i: usize| Box::new(Node::Leaf(ids[i]));
+        let split = |dir, a, b| Box::new(Node::Split { dir, ratio: 0.5, a, b });
+        let root = match ids.len() {
+            0 => return ids,
+            1 => *leaf(0),
+            2 => *split(SplitDir::Horizontal, leaf(0), leaf(1)),
+            3 => *split(SplitDir::Horizontal, leaf(0), split(SplitDir::Vertical, leaf(1), leaf(2))),
+            _ => {
+                // More than four: extra panes stack under the last column.
+                let mut right = leaf(ids.len() - 1);
+                for i in (3..ids.len() - 1).rev() {
+                    right = split(SplitDir::Vertical, leaf(i), right);
+                }
+                *split(
+                    SplitDir::Horizontal,
+                    split(SplitDir::Vertical, leaf(0), leaf(1)),
+                    split(SplitDir::Vertical, leaf(2), right),
+                )
+            }
+        };
+        let at = if self.tabs.is_empty() { 0 } else { self.active_tab + 1 };
+        self.tabs.insert(at, Tab { root, active: ids[0], zoomed: None, title });
+        self.active_tab = at;
+        self.note_focus(ids[0]);
+        ids
+    }
+
+    /// Which tab holds pane `id`.
+    pub fn tab_of(&self, id: PaneId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.root.contains(id))
     }
 
     // ---------------------------------------------------------------- layout state
@@ -380,7 +438,7 @@ impl Workspace {
             let mut leaves = Vec::new();
             root.leaves(&mut leaves);
             let active = active.unwrap_or(leaves[0]);
-            self.tabs.push(Tab { root, active, zoomed: None });
+            self.tabs.push(Tab { root, active, zoomed: None, title: None });
             self.note_focus(active);
         }
     }
@@ -634,7 +692,10 @@ mod tests {
         assert_eq!(w.tabs.len(), 1);
         assert_eq!(w.tabs[0].panes(), vec![a, b, c]);
         assert_eq!(w.active_pane_id(), Some(c));
-        assert_eq!(w.tab_title(0), ("d3 +2".into(), "", true));
+        assert_eq!(
+            w.tab_title(0),
+            TabLabel { title: "d3 +2".into(), icon: "", dirty: true, attention: false }
+        );
         w.close_pane(b);
         assert_eq!(w.tabs[0].panes(), vec![a, c]);
         w.close_pane(c);
@@ -643,6 +704,37 @@ mod tests {
         w.close_pane(a);
         assert!(w.is_empty());
         assert_eq!(w.active_pane_id(), None);
+    }
+
+    fn dummies(n: u32) -> Vec<Box<dyn PaneView>> {
+        (1..=n).map(|i| Box::new(Dummy(i, false)) as Box<dyn PaneView>).collect()
+    }
+
+    /// Leaf ids grouped the way the grid shows them.
+    fn shape(n: &Node) -> String {
+        match n {
+            Node::Leaf(_) => "x".into(),
+            Node::Split { dir: SplitDir::Horizontal, a, b, .. } => format!("row({},{})", shape(a), shape(b)),
+            Node::Split { dir: SplitDir::Vertical, a, b, .. } => format!("col({},{})", shape(a), shape(b)),
+        }
+    }
+
+    #[test]
+    fn grid_tabs() {
+        let mut w = Workspace::new();
+        let expected = ["x", "row(x,x)", "row(x,col(x,x))", "row(col(x,x),col(x,x))", "row(col(x,x),col(x,col(x,x)))"];
+        for (i, want) in expected.iter().enumerate() {
+            let n = i as u32 + 1;
+            let ids = w.add_grid_tab(dummies(n), Some(format!("G{n}")));
+            assert_eq!(ids.len(), n as usize);
+            let tab = &w.tabs[w.active_tab];
+            assert_eq!(shape(&tab.root), *want, "{n} panes");
+            assert_eq!(tab.panes(), ids, "reading order is preserved");
+            assert_eq!(w.active_pane_id(), Some(ids[0]));
+            assert_eq!(w.tab_title(w.active_tab).title, format!("G{n}"));
+        }
+        assert!(w.add_grid_tab(Vec::new(), None).is_empty());
+        assert_eq!(w.tabs.len(), 5);
     }
 
     #[test]

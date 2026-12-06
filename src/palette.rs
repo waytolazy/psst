@@ -33,6 +33,10 @@ pub enum AppAction {
     RenameSpace,
     CloseSpace,
     SetTheme(String),
+    LaunchAgents,
+    NewBlocksTerminal,
+    NewPrivateTerminal,
+    NewFile,
     Quit,
 }
 

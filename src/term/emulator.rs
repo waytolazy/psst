@@ -55,6 +55,8 @@ pub enum UiEvent {
     Bell,
     /// A local dev-server URL appeared in the output.
     DevServer(String),
+    /// Desktop notification (OSC 9 / OSC 777) from a program.
+    Notify { title: Option<String>, body: String },
 }
 
 /// Minimum interval between repaint requests from the reader thread.
@@ -203,6 +205,9 @@ impl Engine {
         for ev in self.scanner.feed(seg) {
             match &ev {
                 ShellEvent::Cwd(p) => *shared.osc_cwd.lock() = Some(p.clone()),
+                ShellEvent::Notify { title, body } => {
+                    shared.ui_events.lock().push(UiEvent::Notify { title: title.clone(), body: body.clone() })
+                }
                 ShellEvent::CommandFinished { .. } => {
                     self.blocks.on_event(&ev, term);
                     self.sync_statuses(shared);

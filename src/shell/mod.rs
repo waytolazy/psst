@@ -84,4 +84,7 @@ pub enum ShellEvent {
     CommandExecuted,
     /// OSC 133;D[;exit]
     CommandFinished { exit_code: Option<i32> },
+    /// A desktop notification from a program (coding agents use these when
+    /// they need input): iTerm2 `OSC 9;<body>` or `OSC 777;notify;<title>;<body>`.
+    Notify { title: Option<String>, body: String },
 }

@@ -1,5 +1,6 @@
 //! Terax-RS: terminal-first dev workspace, 100% Rust.
 
+pub mod agents;
 pub mod app;
 pub mod bus;
 pub mod editor;

@@ -106,6 +106,12 @@ __terax_init_begin() {
     'builtin' 'emulate' '-L' 'zsh'
     # $1: the status the user's .zshrc ended with.
     builtin typeset -gi __terax_rc_status=$1
+    # A Terax privacy tab keeps no history file, even when the user's .zshrc
+    # set HISTFILE again (oh-my-zsh does).
+    if [[ -n ${TERAX_PRIVATE-} ]]; then
+        builtin unset HISTFILE
+        builtin typeset -g SAVEHIST=0
+    fi
     builtin typeset -g __terax_init=${TERAX_INIT_COMMAND-}
     builtin unset TERAX_INIT_COMMAND
     if [[ -n $__terax_init ]] && (( ${+__terax_installed} )); then

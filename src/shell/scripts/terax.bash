@@ -185,6 +185,14 @@ if [[ $- == *i* && -z ${__terax_installed-} ]] &&
     fi
 fi
 
+# -- Privacy terminals ---------------------------------------------------------
+
+# A Terax privacy tab keeps no history file, even when the user's rc files set
+# HISTFILE again after Terax emptied it.
+if [[ -n ${TERAX_PRIVATE-} ]]; then
+    builtin unset HISTFILE
+fi
+
 # -- 3. Initial command -------------------------------------------------------
 
 # Terax passes a command to run at startup (e.g. a task) in TERAX_INIT_COMMAND.
