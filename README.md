@@ -59,7 +59,8 @@ fully off, with crisp white and gray text.
 | New terminal tab | ⌘T | Ctrl+Shift+T |
 | Close pane | ⌘W | Ctrl+Shift+W |
 | Split right / down | ⌘D / ⌘⇧D | Ctrl+Shift+D / Ctrl+Shift+E |
-| Zoom pane | ⌘↩ | Ctrl+Shift+Enter |
+| Zoom pane | ⌘⇧↩ | Ctrl+Shift+Enter |
+| UI zoom in / out / reset | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
 | Focus pane in direction | ⌘⌥ + arrows | Ctrl+Alt + arrows |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Go to tab N | ⌘1…⌘9 | Alt+1…Alt+9 |

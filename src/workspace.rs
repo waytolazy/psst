@@ -489,12 +489,15 @@ impl Workspace {
         };
 
         let mut paths: Vec<PathBuf> = Vec::new();
-        let mut pos = hover;
-        // In-app drag (explorer).
+        let mut id = None;
+        // In-app drag (explorer): only a release over a pane counts.
         if ui.input(|i| i.pointer.any_released()) {
-            if let Some(p) = egui::DragAndDrop::take_payload::<DragPaths>(ui.ctx()) {
-                paths.extend(p.0.iter().cloned());
-                pos = ui.input(|i| i.pointer.interact_pos()).or(hover);
+            let pos = ui.input(|i| i.pointer.interact_pos()).or(hover);
+            if let Some(over) = target(pos) {
+                if let Some(p) = egui::DragAndDrop::take_payload::<DragPaths>(ui.ctx()) {
+                    paths.extend(p.0.iter().cloned());
+                    id = Some(over);
+                }
             }
         } else if egui::DragAndDrop::has_payload_of_type::<DragPaths>(ui.ctx()) {
             if let Some(id) = target(hover) {
@@ -508,11 +511,12 @@ impl Workspace {
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
         if !dropped.is_empty() {
             paths.extend(dropped);
+            // OS drops may not report a pointer position: fall back to the active pane.
+            id = id.or_else(|| target(hover)).or_else(|| self.active_pane_id());
         }
         if paths.is_empty() {
             return;
         }
-        let id = target(pos).or_else(|| self.active_pane_id());
         if let Some(id) = id {
             if let Some(term) = self.get_as::<crate::term::TerminalPane>(id) {
                 let kind = term.profile().kind;

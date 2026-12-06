@@ -154,7 +154,7 @@ impl TeraxApp {
             .nth(1)
             .map(PathBuf::from)
             .filter(|p| p.is_dir())
-            .and_then(|p| p.canonicalize().ok());
+            .and_then(|p| dunce::canonicalize(p).ok());
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
         let default_root = cwd_root.clone().unwrap_or_else(|| {
             std::env::current_dir()
@@ -212,6 +212,12 @@ impl TeraxApp {
         let root = app.root().to_path_buf();
         app.explorer.set_root(root.clone());
         app.lsp.configure(&app.settings.lsp, &root);
+        let waker_ctx = cc.egui_ctx.clone();
+        app.lsp.set_waker(move || waker_ctx.request_repaint());
+        // UI zoom: egui's built-in Ctrl+-/=/0 would steal those keys from the
+        // shell on Windows/Linux, so it's only kept on macOS (Cmd+-/=/0); the
+        // other platforms get Ctrl+Shift+-/=/0 via `shortcuts`.
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = cfg!(target_os = "macos"));
         if app.space().ws.is_empty() {
             app.open_terminal(&cc.egui_ctx, Some(root), None, None, None);
         }
@@ -324,10 +330,7 @@ impl TeraxApp {
                 id
             }
             None => match EditorPane::open(path) {
-                Ok(e) => {
-                    self.lsp_open_hint();
-                    self.space_mut().ws.add_tab(Box::new(e))
-                }
+                Ok(e) => self.space_mut().ws.add_tab(Box::new(e)),
                 Err(e) => {
                     self.notify(NotifyKind::Error, format!("Cannot open {}: {e:#}", path.display()));
                     return;
@@ -341,8 +344,6 @@ impl TeraxApp {
         }
     }
 
-    fn lsp_open_hint(&mut self) {}
-
     fn open_pane_tab(&mut self, pane: Box<dyn PaneView>, matches: impl Fn(&PaneState) -> bool) {
         let ws = &mut self.space_mut().ws;
         if let Some(id) = ws.find(|p| p.state().is_some_and(|s| matches(&s))) {
@@ -353,7 +354,7 @@ impl TeraxApp {
     }
 
     fn set_root(&mut self, root: PathBuf) {
-        let root = root.canonicalize().unwrap_or(root);
+        let root = dunce::canonicalize(&root).unwrap_or(root);
         // If another space already has this root, switch to it.
         if let Some(i) = self.spaces.iter().position(|s| same_path(&s.root, &root)) {
             self.switch_space(i);
@@ -380,7 +381,7 @@ impl TeraxApp {
     }
 
     fn new_space(&mut self, egui_ctx: &egui::Context, root: PathBuf) {
-        let root = root.canonicalize().unwrap_or(root);
+        let root = dunce::canonicalize(&root).unwrap_or(root);
         self.spaces.push(Space { name: spaces::name_for(&root), root: root.clone(), ws: Workspace::new() });
         self.switch_space(self.spaces.len() - 1);
         self.open_terminal(egui_ctx, Some(root), None, None, None);
@@ -391,7 +392,7 @@ impl TeraxApp {
             return;
         }
         let mut sp = self.spaces.remove(i);
-        sp.ws.close_all();
+        close_space_panes(&mut sp, &mut self.lsp);
         if self.active_space >= self.spaces.len() || self.active_space > i {
             self.active_space = self.active_space.saturating_sub(1);
         }
@@ -666,6 +667,7 @@ impl TeraxApp {
                     self.explorer.reveal(&p);
                 }
                 AppCommand::PathRenamed { from, to } => {
+                    self.lsp.did_rename(&from, &to);
                     for sp in &mut self.spaces {
                         for (_, p) in sp.ws.panes_mut() {
                             p.on_path_renamed(&from, &to);
@@ -779,8 +781,25 @@ impl TeraxApp {
         if act(p, Key::D) {
             actions.push(AppAction::SplitRight);
         }
-        if act(p, Key::Enter) {
+        // Pane zoom: Cmd+Shift+Enter / Ctrl+Shift+Enter (Cmd+Enter is left for
+        // widgets such as the commit box).
+        if act(Modifiers::COMMAND | Modifiers::SHIFT, Key::Enter) {
             actions.push(AppAction::ToggleZoom);
+        }
+        if !mac {
+            let zoom = |ctx: &egui::Context, f: f32| {
+                let z = if f == 0.0 { 1.0 } else { (ctx.zoom_factor() * f).clamp(0.5, 3.0) };
+                ctx.set_zoom_factor(z);
+            };
+            if act(p, Key::Equals) || act(p, Key::Plus) {
+                zoom(ctx, 1.1);
+            }
+            if act(p, Key::Minus) {
+                zoom(ctx, 1.0 / 1.1);
+            }
+            if act(p, Key::Num0) {
+                zoom(ctx, 0.0);
+            }
         }
         if act(Modifiers::COMMAND, Key::Comma) {
             actions.push(AppAction::OpenSettings);
@@ -1045,7 +1064,7 @@ impl TeraxApp {
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("●").color(accent).size(9.0));
+                                ui.label(RichText::new(icon::CIRCLE).color(accent).size(9.0));
                                 ui.add(egui::Label::new(RichText::new(&toast.text).color(t.text.0)).wrap());
                                 if let Some((label, cmd)) = &toast.action {
                                     if ui.button(label).clicked() {
@@ -1198,6 +1217,17 @@ fn load_bg_image(ctx: &egui::Context, path: &Path, blur: u32) -> Option<egui::Te
     Some(ctx.load_texture("bg-image", ci, egui::TextureOptions::LINEAR))
 }
 
+/// Close every pane of a space, telling the LSP about closed documents.
+fn close_space_panes(sp: &mut Space, lsp: &mut LspManager) {
+    for id in sp.ws.pane_ids() {
+        if let Some(e) = sp.ws.get_as::<EditorPane>(id) {
+            let p = e.path().to_path_buf();
+            lsp.did_close(&p);
+        }
+    }
+    sp.ws.close_all();
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     a == b || (a.canonicalize().ok().is_some_and(|x| b.canonicalize().ok().is_some_and(|y| x == y)))
 }
@@ -1240,11 +1270,14 @@ fn tab_button(ui: &mut egui::Ui, t: &Theme, ic: &str, title: &str, active: bool,
     );
     let close_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), Vec2::splat(16.0));
     let close_resp = ui.interact(close_rect, ui.scope_id().with(("tab-close", index)), Sense::click());
-    let glyph = if dirty && !close_resp.hovered() && !hovered { "●" } else if hovered || active { icon::X } else { "" };
     if close_resp.hovered() {
         ui.painter().rect_filled(close_rect, 3.0, t.surface_active.0);
     }
-    ui.painter().text(close_rect.center(), egui::Align2::CENTER_CENTER, glyph, egui::FontId::proportional(11.0), t.text_dim.0);
+    if dirty && !close_resp.hovered() && !hovered {
+        ui.painter().circle_filled(close_rect.center(), 3.5, t.text.0);
+    } else if hovered || active {
+        ui.painter().text(close_rect.center(), egui::Align2::CENTER_CENTER, icon::X, egui::FontId::proportional(11.0), t.text_dim.0);
+    }
 
     resp.dnd_set_drag_payload(TabDrag(index));
     let mut dropped_on = None;
@@ -1270,6 +1303,9 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, ic: &str, tip: &str) -> egui::Respo
 impl eframe::App for TeraxApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.lsp.poll();
+        // Explorer background results (renames, watcher events) are processed
+        // even while the sidebar shows something else.
+        self.explorer.poll(ctx, &self.settings, &mut self.cmds);
         if self.last_git_refresh.elapsed() > Duration::from_secs(3) {
             let root = self.root().to_path_buf();
             self.git.refresh(&root);
@@ -1414,7 +1450,7 @@ impl eframe::App for TeraxApp {
     fn on_exit(&mut self) {
         self.save_spaces();
         for sp in &mut self.spaces {
-            sp.ws.close_all();
+            close_space_panes(sp, &mut self.lsp);
         }
     }
 
