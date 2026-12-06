@@ -74,7 +74,12 @@ impl IgnoreRules {
     }
 
     /// Gather the rules that apply to entries directly inside `dir`.
-    pub fn for_dir(dir: &Path) -> Self {
+    ///
+    /// `workspace` is the folder the user opened. It counts as wanted even if
+    /// git ignores it (or a folder above it): someone who opens `target/`
+    /// expects to see what is inside. Ignored folders below it still hide
+    /// everything in them.
+    pub fn for_dir(dir: &Path, workspace: &Path) -> Self {
         let Some(repo) = find_repo_root(dir) else {
             return Self::none();
         };
@@ -113,7 +118,8 @@ impl IgnoreRules {
         let mut cur = repo.to_path_buf();
         for c in &below_repo {
             cur.push(c);
-            if this.matches(&cur, true) {
+            let below_workspace = cur != workspace && cur.starts_with(workspace);
+            if below_workspace && this.matches(&cur, true) {
                 this.dir_ignored = true;
                 break;
             }
@@ -167,7 +173,7 @@ mod tests {
             return;
         }
         write(&tmp.path().join(".gitignore"), "*.log\n");
-        let rules = IgnoreRules::for_dir(tmp.path());
+        let rules = IgnoreRules::for_dir(tmp.path(), tmp.path());
         assert!(!rules.is_ignored(&tmp.path().join("a.log"), false));
     }
 
@@ -176,7 +182,7 @@ mod tests {
         let tmp = repo();
         let root = tmp.path();
         write(&root.join(".gitignore"), "target/\n*.log\n!keep.log\n/only-root.txt\n");
-        let rules = IgnoreRules::for_dir(root);
+        let rules = IgnoreRules::for_dir(root, root);
         assert!(rules.is_ignored(&root.join("target"), true));
         assert!(!rules.is_ignored(&root.join("target"), false), "`target/` only matches folders");
         assert!(rules.is_ignored(&root.join("debug.log"), false));
@@ -185,7 +191,7 @@ mod tests {
         assert!(!rules.is_ignored(&root.join("src"), true));
 
         fs::create_dir(root.join("src")).unwrap();
-        let rules = IgnoreRules::for_dir(&root.join("src"));
+        let rules = IgnoreRules::for_dir(&root.join("src"), root);
         assert!(rules.is_ignored(&root.join("src").join("x.log"), false), "rules apply in subfolders");
         assert!(!rules.is_ignored(&root.join("src").join("only-root.txt"), false), "anchored rule");
         assert!(!rules.is_ignored(&root.join("src").join("main.rs"), false));
@@ -197,12 +203,12 @@ mod tests {
         let root = tmp.path();
         write(&root.join(".gitignore"), "*.gen\n");
         write(&root.join("sub").join(".gitignore"), "!important.gen\nlocal.txt\n");
-        let rules = IgnoreRules::for_dir(&root.join("sub"));
+        let rules = IgnoreRules::for_dir(&root.join("sub"), root);
         assert!(rules.is_ignored(&root.join("sub").join("a.gen"), false));
         assert!(!rules.is_ignored(&root.join("sub").join("important.gen"), false));
         assert!(rules.is_ignored(&root.join("sub").join("local.txt"), false));
         // The nested file says nothing about its parent directory's entries.
-        let rules = IgnoreRules::for_dir(root);
+        let rules = IgnoreRules::for_dir(root, root);
         assert!(!rules.is_ignored(&root.join("local.txt"), false));
         assert!(rules.is_ignored(&root.join("important.gen"), false));
     }
@@ -214,10 +220,36 @@ mod tests {
         write(&root.join(".gitignore"), "build/\n");
         // A re-include inside an ignored folder has no effect in git.
         write(&root.join("build").join("out").join(".gitignore"), "!*\n");
-        let rules = IgnoreRules::for_dir(&root.join("build"));
+        let rules = IgnoreRules::for_dir(&root.join("build"), root);
         assert!(rules.is_ignored(&root.join("build").join("x"), false));
-        let rules = IgnoreRules::for_dir(&root.join("build").join("out"));
+        let rules = IgnoreRules::for_dir(&root.join("build").join("out"), root);
         assert!(rules.is_ignored(&root.join("build").join("out").join("anything"), false));
+    }
+
+    #[test]
+    fn an_ignored_workspace_root_still_shows_its_contents() {
+        let tmp = repo();
+        let root = tmp.path();
+        write(&root.join(".gitignore"), "target/\n*.log\ncache/\n");
+        let target = root.join("target");
+        write(&target.join("debug").join("app"), "");
+        write(&target.join("cache").join("blob"), "");
+
+        // Seen from the repository, everything in target/ is ignored.
+        let rules = IgnoreRules::for_dir(&target, root);
+        assert!(rules.is_ignored(&target.join("debug"), true));
+
+        // Opened as the workspace, its contents are ordinary files...
+        let rules = IgnoreRules::for_dir(&target, &target);
+        assert!(!rules.is_ignored(&target.join("debug"), true));
+        let rules = IgnoreRules::for_dir(&target.join("debug"), &target);
+        assert!(!rules.is_ignored(&target.join("debug").join("app"), false));
+        // ...but rules from above still apply inside it.
+        assert!(rules.is_ignored(&target.join("debug").join("build.log"), false));
+        let rules = IgnoreRules::for_dir(&target, &target);
+        assert!(rules.is_ignored(&target.join("cache"), true));
+        let rules = IgnoreRules::for_dir(&target.join("cache"), &target);
+        assert!(rules.is_ignored(&target.join("cache").join("blob"), false));
     }
 
     #[test]
@@ -226,7 +258,7 @@ mod tests {
         let root = tmp.path();
         write(&root.join(".git").join("info").join("exclude"), "secret.txt\n");
         write(&root.join(".gitignore"), "!allowed-secret.txt\n");
-        let rules = IgnoreRules::for_dir(root);
+        let rules = IgnoreRules::for_dir(root, root);
         assert!(rules.is_ignored(&root.join("secret.txt"), false));
         assert!(!rules.is_ignored(&root.join("other.txt"), false));
     }
@@ -259,7 +291,7 @@ mod tests {
         assert_eq!(find_repo_root(wt.path()), Some(wt.path()));
 
         // The shared info/exclude is honoured in the worktree.
-        let rules = IgnoreRules::for_dir(wt.path());
+        let rules = IgnoreRules::for_dir(wt.path(), wt.path());
         assert!(rules.is_ignored(&wt.path().join("shared-secret"), false));
 
         // Garbage in `.git` is not a repository layout we understand.

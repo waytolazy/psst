@@ -25,6 +25,8 @@ mod jobs;
 mod loader;
 mod search;
 mod sort;
+#[cfg(test)]
+mod tests;
 mod tree;
 mod view;
 mod watch;
@@ -298,7 +300,6 @@ impl Explorer {
             return;
         }
         self.search.query.clear();
-        self.focus_tree = true;
         self.reveal = Some(PendingReveal { path, since: Instant::now(), retried: false });
         self.waker.wake();
     }
@@ -373,7 +374,7 @@ impl Explorer {
             self.reload_again.insert(dir);
         } else {
             self.in_flight.insert(dir.clone(), now);
-            self.loader.request(dir, self.generation);
+            self.loader.request(dir, &self.root, self.generation);
         }
     }
 
@@ -545,7 +546,7 @@ impl Explorer {
         consider(self.debounce.next_deadline());
         consider(self.git_refresh.next_deadline());
         consider(self.root_retry_at);
-        if self.search.active() && self.search.dirty {
+        if self.search.active() && self.search.dirty && !self.search.results.indexing {
             consider(self.search.indexed_at.map(|at| at + REINDEX_INTERVAL));
         }
         // Loading spinners appear after a short delay and then animate.
@@ -624,11 +625,12 @@ impl Explorer {
         self.scroll_to_cursor = true;
     }
 
-    /// Close the inline editor without committing.
-    fn cancel_edit(&mut self) {
+    /// Close the inline editor. With `refocus` the tree takes the keyboard
+    /// focus back.
+    fn close_edit(&mut self, refocus: bool) {
         if self.edit.take().is_some() {
             self.tree.set_creating(None);
-            self.focus_tree = true;
+            self.focus_tree |= refocus;
         }
     }
 
@@ -679,7 +681,10 @@ impl Explorer {
                     self.spawn(Job::Move { sources, dest, overwrite: false }, ctx.cmds);
                 }
             }
-            Action::RevealInTree(path) => self.reveal(&path),
+            Action::RevealInTree(path) => {
+                self.reveal(&path);
+                self.focus_tree = true;
+            }
             Action::Run(job) => self.spawn(job, ctx.cmds),
             Action::Refresh => {
                 self.tree.mark_all_stale();

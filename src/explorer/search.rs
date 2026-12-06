@@ -569,6 +569,13 @@ mod tests {
     }
 
     #[test]
+    fn walk_inside_an_ignored_folder() {
+        let tmp = tree();
+        let (files, _) = walk(&tmp.path().join("target"), true, MAX_FILES);
+        assert_eq!(files, ["debug/app"]);
+    }
+
+    #[test]
     fn walk_cap_and_cancel() {
         let tmp = tree();
         let (files, truncated) = walk(tmp.path(), true, 2);

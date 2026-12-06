@@ -10,7 +10,7 @@ use crate::theme::Theme;
 use egui::text::{CCursor, CCursorRange, CharIndex, LayoutJob, TextFormat, TextWrapping};
 use egui::{
     vec2, Align, Align2, Color32, CursorIcon, DragAndDrop, Event, EventFilter, FontId, Frame, Id, Key, Label, LayerId,
-    Layout, Margin, Modifiers, Order, Popup, Pos2, Rect, Response, RichText, ScrollArea, Sense, SetOpenCommand,
+    Layout, Margin, Modifiers, Order, PointerButton, Popup, Pos2, Rect, Response, RichText, ScrollArea, Sense, SetOpenCommand,
     Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
 };
 use egui_phosphor::regular as icon;
@@ -277,7 +277,7 @@ impl Explorer {
         let focused = ui.memory(|m| m.has_focus(id));
         let modal_open = ui.memory(|m| m.top_modal_layer().is_some());
         let menu_open = Popup::is_id_open(&ctx, menu_id());
-        if focused && self.edit.is_none() && !modal_open && !menu_open {
+        if focused && self.edit.is_none() && self.dialog.is_none() && !modal_open && !menu_open {
             let page = ((area.height() / ROW_H) as isize - 1).max(1);
             self.tree_keys(ui, page, actions);
         }
@@ -318,14 +318,16 @@ impl Explorer {
             let last = ((viewport.max.y / ROW_H).ceil().max(0.0) as usize).min(rows);
             let mut editor_drawn = false;
             for index in first..last {
-                let row = self.tree.rows()[index].clone();
+                // Input handled by an earlier row may have rebuilt the list.
+                let Some(row) = self.tree.rows().get(index).cloned() else { break };
                 let (menu, editor) = self.draw_row(ui, theme, &row, row_rect(index), &env, actions);
                 open_menu |= menu;
                 editor_drawn |= editor;
             }
 
-            // Keep the inline editor on screen; an editor that was scrolled
-            // away is treated like one that lost focus.
+            // Bring a freshly opened inline editor on screen. One whose row
+            // was scrolled away or vanished cannot keep the keyboard focus,
+            // so it is closed without applying anything.
             if let Some(edit) = &self.edit {
                 let index = match &edit.kind {
                     EditKind::Rename { path, .. } => self.tree.index_of(path),
@@ -334,7 +336,7 @@ impl Explorer {
                 match index {
                     Some(index) if edit.frames < 2 => ui.scroll_to_rect(row_rect(index), None),
                     Some(_) if editor_drawn => {}
-                    _ => self.finish_edit(false, false, actions),
+                    _ => self.close_edit(true),
                 }
             }
             if std::mem::take(&mut self.scroll_to_cursor) {
@@ -383,7 +385,7 @@ impl Explorer {
 
     /// The folder a drop at row `index` (may be past the last row) would go
     /// into, if any of `sources` can be moved there.
-    fn drop_target(&self, index: f32, sources: &[PathBuf]) -> Option<PathBuf> {
+    pub(super) fn drop_target(&self, index: f32, sources: &[PathBuf]) -> Option<PathBuf> {
         let row = if index >= 0.0 { self.tree.rows().get(index as usize) } else { None };
         let dir: PathBuf = match row.map(|r| &r.kind) {
             Some(RowKind::Entry(e)) if e.is_dir => e.path.to_path_buf(),
@@ -455,7 +457,7 @@ impl Explorer {
                 let typed = self.edit.as_ref().map(|e| e.text.as_str()).unwrap_or_default();
                 let glyph = if *is_dir { icons::folder_icon(false) } else { icons::file_icon(typed.trim()) };
                 ui.painter().text(icon_pos, Align2::CENTER_CENTER, glyph, icon_font, theme.text_dim.0);
-                let field = Rect::from_min_max(Pos2::new(text_x - 4.0, rect.top()), Pos2::new(rect.right() - PAD, rect.bottom()));
+                let field = Rect::from_min_max(Pos2::new(text_x - 5.0, rect.top()), Pos2::new(rect.right() - PAD, rect.bottom()));
                 self.edit_field(ui, theme, field, actions);
                 (false, true)
             }
@@ -513,7 +515,7 @@ impl Explorer {
                 ui.painter().text(icon_pos, Align2::CENTER_CENTER, glyph, icon_font, dim);
 
                 if renaming {
-                    let field = Rect::from_min_max(Pos2::new(text_x - 4.0, rect.top()), Pos2::new(rect.right() - PAD, rect.bottom()));
+                    let field = Rect::from_min_max(Pos2::new(text_x - 5.0, rect.top()), Pos2::new(rect.right() - PAD, rect.bottom()));
                     self.edit_field(ui, theme, field, actions);
                     return (false, true);
                 }
@@ -539,9 +541,11 @@ impl Explorer {
     /// Clicks and drag start on an entry row. Returns whether the context
     /// menu was requested.
     fn row_input(&mut self, ui: &Ui, resp: &Response, is_dir: bool, path: &Path, actions: &mut Vec<Action>) -> bool {
-        if resp.clicked() {
+        let mods = ui.input(|i| i.modifiers);
+        // Ctrl+click is the secondary click of one-button mice on macOS.
+        let ctrl_click = cfg!(target_os = "macos") && resp.clicked() && mods.ctrl;
+        if resp.clicked() && !ctrl_click {
             self.focus_tree = true;
-            let mods = ui.input(|i| i.modifiers);
             if mods.shift {
                 self.tree.select_range_to(path);
             } else if mods.command {
@@ -555,7 +559,7 @@ impl Explorer {
                 }
             }
         }
-        if resp.drag_started() {
+        if resp.drag_started_by(PointerButton::Primary) {
             // Dragging a selected row drags the whole selection.
             let paths = if self.tree.is_selected(path) {
                 fs_ops::top_level(self.tree.selected_paths())
@@ -564,7 +568,7 @@ impl Explorer {
             };
             DragAndDrop::set_payload(ui.ctx(), DragPaths(paths));
         }
-        if resp.secondary_clicked() {
+        if resp.secondary_clicked() || ctrl_click {
             if !self.tree.is_selected(path) {
                 self.tree.select_only(path);
             }
@@ -772,22 +776,25 @@ impl Explorer {
     /// invalid one, and cancels otherwise.
     fn finish_edit(&mut self, enter: bool, escape: bool, actions: &mut Vec<Action>) {
         let Some(edit) = self.edit.as_mut() else { return };
+        // After Enter or Escape the keyboard goes back to the tree. After a
+        // click elsewhere it belongs to whatever was clicked.
+        let refocus = enter || escape;
         if escape {
-            self.cancel_edit();
+            self.close_edit(refocus);
             return;
         }
         let siblings = self.tree.child_names(edit.dir());
         match edit.commit(siblings, fs_ops::windows_rules(), fs_ops::case_insensitive_fs()) {
             Commit::Run(job) => {
                 actions.push(Action::Run(job));
-                self.cancel_edit();
+                self.close_edit(refocus);
             }
             Commit::Invalid(error) if enter => {
                 edit.error = Some(error.to_string());
                 // Start over as a freshly opened editor so it regains focus.
                 edit.frames = 0;
             }
-            Commit::Invalid(_) | Commit::Cancel => self.cancel_edit(),
+            Commit::Invalid(_) | Commit::Cancel => self.close_edit(refocus),
         }
     }
 
@@ -797,9 +804,9 @@ impl Explorer {
         let id = results_id();
         let total = self.search.results.total;
         let shown = self.search.results.hits.len();
-        // One extra row carries the status line.
         // Results lag the typed query by a frame or two.
         let up_to_date = self.search.results.query == self.search.query;
+        // One extra row carries the status line.
         let status: Option<String> = if shown == 0 {
             Some(if self.search.results.indexing {
                 "Indexing…".into()
@@ -866,7 +873,7 @@ impl Explorer {
                         self.menu = MenuTarget::Hit(path.clone());
                         open_menu = true;
                     }
-                    if resp.drag_started() {
+                    if resp.drag_started_by(PointerButton::Primary) {
                         DragAndDrop::set_payload(ui.ctx(), DragPaths(vec![path]));
                     }
                     if cut_off && !dragging {

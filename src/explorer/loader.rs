@@ -46,6 +46,8 @@ pub struct Listing {
 
 struct Request {
     dir: PathBuf,
+    /// The workspace root, which decides what counts as git-ignored.
+    workspace: PathBuf,
     generation: u64,
 }
 
@@ -70,7 +72,8 @@ impl Loader {
             let spawned = std::thread::Builder::new().name(format!("terax-explorer-read-{i}")).spawn(move || {
                 // Ends when the `Loader` (the only request sender) is dropped.
                 while let Ok(req) = rx.recv() {
-                    let result = list_dir(&req.dir, &IgnoreRules::for_dir(&req.dir)).map_err(|e| describe_error(&e));
+                    let rules = IgnoreRules::for_dir(&req.dir, &req.workspace);
+                    let result = list_dir(&req.dir, &rules).map_err(|e| describe_error(&e));
                     if tx.send(Listing { dir: req.dir, generation: req.generation, result }).is_err() {
                         break;
                     }
@@ -84,11 +87,12 @@ impl Loader {
         Loader { requests, results }
     }
 
-    /// Queue `dir` for reading. The result arrives through [`Self::try_recv`].
-    pub fn request(&self, dir: PathBuf, generation: u64) {
+    /// Queue `dir`, a folder in the workspace rooted at `workspace`, for
+    /// reading. The result arrives through [`Self::try_recv`].
+    pub fn request(&self, dir: PathBuf, workspace: &Path, generation: u64) {
         // Sending only fails if every worker died, in which case there is
         // nobody left to do the work anyway.
-        let _ = self.requests.send(Request { dir, generation });
+        let _ = self.requests.send(Request { dir, workspace: workspace.to_path_buf(), generation });
     }
 
     pub fn try_recv(&self) -> Option<Listing> {
@@ -170,7 +174,7 @@ mod tests {
         }
         fs::write(root.join(".gitignore"), "target/\n*.log\n").unwrap();
 
-        let entries = list_dir(root, &IgnoreRules::for_dir(root)).unwrap();
+        let entries = list_dir(root, &IgnoreRules::for_dir(root, root)).unwrap();
         assert_eq!(
             names(&entries),
             ["Docs", "src", "target", ".env", ".gitignore", "a.log", "file2.txt", "file10.txt", "README.md"]
@@ -243,8 +247,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("a"), "").unwrap();
         let loader = Loader::new(Waker::default());
-        loader.request(tmp.path().to_path_buf(), 7);
-        loader.request(tmp.path().join("missing"), 8);
+        loader.request(tmp.path().to_path_buf(), tmp.path(), 7);
+        loader.request(tmp.path().join("missing"), tmp.path(), 8);
 
         let mut got = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(10);
