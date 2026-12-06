@@ -51,6 +51,8 @@ raw-window-handle = "0.6"
 trash = "5"
 # settings_ui: validates a custom font before egui (which panics on bad font data) loads it
 skrifa = "0.49"
+# shell: local hostname, to tell local OSC 7 working directories from remote (ssh) ones
+gethostname = "1"
 
 # Web preview: native child webview (WebView2 / WKWebView).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
