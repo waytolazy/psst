@@ -61,6 +61,8 @@ pub struct TerminalSettings {
     pub confirm_close_running: bool,
     /// Treat Option (macOS) as Meta/Alt.
     pub option_as_meta: bool,
+    /// Let programs read the clipboard via OSC 52 (writing is always allowed).
+    pub allow_clipboard_read: bool,
 }
 
 impl Default for TerminalSettings {
@@ -77,6 +79,7 @@ impl Default for TerminalSettings {
             input_bar: false,
             confirm_close_running: true,
             option_as_meta: true,
+            allow_clipboard_read: false,
         }
     }
 }
