@@ -5024,6 +5024,7 @@ dependencies = [
  "rfd",
  "serde",
  "serde_json",
+ "skrifa",
  "syntect",
  "sysinfo",
  "tempfile",
