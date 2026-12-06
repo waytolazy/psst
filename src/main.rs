@@ -9,6 +9,12 @@ fn main() -> eframe::Result<()> {
         .with_app_id("benchlab")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([480.0, 320.0]);
+    // macOS: content runs under a transparent title bar, so the traffic
+    // lights sit inside the tab bar (see `benchlab::titlebar`).
+    #[cfg(target_os = "macos")]
+    {
+        viewport = viewport.with_fullsize_content_view(true).with_titlebar_shown(false).with_title_shown(false);
+    }
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }

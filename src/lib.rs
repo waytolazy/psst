@@ -16,5 +16,6 @@ pub mod shell;
 pub mod spaces;
 pub mod term;
 pub mod theme;
+pub mod titlebar;
 pub mod util;
 pub mod workspace;

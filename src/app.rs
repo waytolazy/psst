@@ -902,8 +902,23 @@ impl BenchLabApp {
         let key = (self.active_space, self.space().ws.active_tab, self.space().ws.tabs.len());
         let reveal = self.last_tab_key != Some(key);
         self.last_tab_key = Some(key);
+        // macOS: the bar is the window's title bar. Its empty space moves the
+        // window and a double click zooms it. Registered before the tabs so
+        // they take priority.
+        #[cfg(target_os = "macos")]
+        {
+            let bg = ui.interact(ui.max_rect(), ui.scope_id().with("titlebar-drag"), Sense::click_and_drag());
+            if bg.drag_started() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            if bg.double_clicked() {
+                let zoomed = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!zoomed));
+            }
+        }
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_space(crate::titlebar::LEADING_INSET);
             let ws = &self.space().ws;
             let compact = ws.tabs.len() > 8;
             egui::ScrollArea::horizontal()
@@ -956,7 +971,15 @@ impl BenchLabApp {
                     });
                 });
             }
-            let plus = icon_button(ui, &t, icon::PLUS, "New tab");
+            ui.add_space(6.0);
+            let plus = ui
+                .add(
+                    egui::Button::new(RichText::new(icon::PLUS).size(15.0).color(t.text_dim.0))
+                        .fill(t.surface.0)
+                        .corner_radius(14.0)
+                        .min_size(Vec2::splat(28.0)),
+                )
+                .on_hover_text("New tab");
             egui::Popup::menu(&plus).show(|ui| self.new_tab_menu(ui));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_button(ui, &t, icon::GEAR_SIX, "Settings").clicked() {
@@ -1554,19 +1577,21 @@ fn tab_button(
     compact: bool,
     reveal: bool,
 ) -> TabResp {
-    let font = egui::FontId::proportional(12.5);
+    let font = egui::FontId::proportional(13.0);
     let (ic, title, dirty) = (tab.icon, tab.title.as_str(), tab.dirty);
     let label = if ic.is_empty() { title.to_string() } else { format!("{ic}  {title}") };
     let galley = ui.painter().layout_no_wrap(label, font, if active { t.text.0 } else { t.text_dim.0 });
     let (min_w, max_w) = if compact { (72.0, 160.0) } else { (90.0, 240.0) };
     let w = (galley.size().x + 40.0).clamp(min_w, max_w);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click_and_drag());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), Sense::click_and_drag());
     if reveal {
         resp.scroll_to_me(Some(Align::Center));
     }
     let hovered = resp.hovered();
     if active || hovered {
-        ui.painter().rect_filled(rect, 5.0, if active { t.surface_active.0 } else { t.surface.0 });
+        let fill = if active { t.surface_active.0 } else { t.surface.0 };
+        let stroke = if active { Stroke::new(1.0, t.border.0) } else { Stroke::NONE };
+        ui.painter().rect(rect, 8.0, fill, stroke, egui::StrokeKind::Inside);
     }
     // Attention: a bright dot at the left edge (bell / agent waiting).
     let lead = if tab.attention {
@@ -1691,11 +1716,12 @@ impl eframe::App for BenchLabApp {
         let t = self.theme.clone();
         let bar = |fill| egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 0));
 
+        crate::titlebar::place_traffic_lights(frame, crate::titlebar::BAR_HEIGHT);
         egui::Panel::top("tabbar")
-            .exact_size(36.0)
+            .exact_size(crate::titlebar::BAR_HEIGHT)
             .frame(bar(t.pane_fill(t.panel)))
             .show(ui, |ui| self.tab_bar(ui));
-        ui.painter().hline(ui.max_rect().x_range(), ui.min_rect().top() + 36.0, Stroke::new(1.0, t.border.0));
+        ui.painter().hline(ui.max_rect().x_range(), ui.min_rect().top() + crate::titlebar::BAR_HEIGHT, Stroke::new(1.0, t.border.0));
 
         egui::Panel::bottom("statusbar")
             .exact_size(24.0)
