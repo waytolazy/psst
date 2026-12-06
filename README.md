@@ -1,14 +1,14 @@
 <div align="center">
-  <img src="assets/icon.png" width="112" alt="BenchLab" />
-  <h1>BenchLab</h1>
+  <img src="assets/icon.png" width="112" alt="Psst" />
+  <h1>Psst</h1>
   <p><strong>A terminal-first dev workspace, written 100% in Rust.</strong></p>
   <p>Native GPU UI · no webview · no JavaScript · no telemetry · no account</p>
 </div>
 
 ---
 
-BenchLab is a terminal-first workspace inspired by [Terax](https://github.com/crynta/terax-ai),
-rebuilt from scratch in Rust. Terax is Tauri + React; BenchLab has **no web stack at all**. The whole UI is drawn
+Psst is a terminal-first workspace inspired by [Terax](https://github.com/crynta/terax-ai),
+rebuilt from scratch in Rust. Terax is Tauri + React; Psst has **no web stack at all**. The whole UI is drawn
 natively on the GPU with [egui](https://github.com/emilk/egui) (wgpu: Metal on macOS,
 DirectX 12 on Windows, Vulkan/GL on Linux). The AI features are intentionally left out.
 
@@ -88,9 +88,9 @@ On Windows and Linux, app shortcuts use Ctrl+**Shift**, so plain Ctrl+letter alw
 Download the build for your OS from the latest
 [GitHub Actions run](../../actions) or [Releases](../../releases):
 
-- **macOS:** unzip `BenchLab-aarch64-apple-darwin.zip` (Apple Silicon) or `BenchLab-x86_64-apple-darwin.zip` (Intel) and move `BenchLab.app` to Applications. The build is ad-hoc signed rather than notarized, so the first time either right-click it and choose **Open**, or run `xattr -cr /Applications/BenchLab.app`.
-- **Windows:** unzip and run `BenchLab.exe`. The web preview uses the Edge WebView2 runtime, which ships with Windows 10 and 11.
-- **Linux:** extract `benchlab` from the tarball and run it.
+- **macOS:** unzip `Psst-aarch64-apple-darwin.zip` (Apple Silicon) or `Psst-x86_64-apple-darwin.zip` (Intel) and move `Psst.app` to Applications. The build is ad-hoc signed rather than notarized, so the first time either right-click it and choose **Open**, or run `xattr -cr /Applications/Psst.app`.
+- **Windows:** unzip and run `Psst.exe`. The web preview uses the Edge WebView2 runtime, which ships with Windows 10 and 11.
+- **Linux:** extract `psst` from the tarball and run it.
 
 ## Build from source
 
@@ -101,13 +101,13 @@ cargo run --release              # run
 cargo run --release -- ~/code/x  # open a folder
 cargo test                       # tests
 scripts/check-all.sh             # clippy for Linux + Windows + macOS targets
-scripts/bundle-macos.sh          # build dist/BenchLab.app (on macOS, after cargo build --release)
+scripts/bundle-macos.sh          # build dist/Psst.app (on macOS, after cargo build --release)
 ```
 
 Settings, themes and spaces live in:
-- macOS: `~/Library/Application Support/benchlab/`
-- Windows: `%APPDATA%\benchlab\`
-- Linux: `~/.config/benchlab/`
+- macOS: `~/Library/Application Support/psst/`
+- Windows: `%APPDATA%\psst\`
+- Linux: `~/.config/psst/`
 
 ## Tech
 

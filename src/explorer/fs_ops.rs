@@ -498,7 +498,7 @@ pub fn reveal_in_file_manager(path: &Path) -> Option<PathBuf> {
 fn run_detached(mut cmd: std::process::Command) {
     use std::process::Stdio;
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let spawned = std::thread::Builder::new().name("benchlab-reveal".into()).spawn(move || match cmd.spawn() {
+    let spawned = std::thread::Builder::new().name("psst-reveal".into()).spawn(move || match cmd.spawn() {
         Ok(mut child) => {
             let _ = child.wait();
         }

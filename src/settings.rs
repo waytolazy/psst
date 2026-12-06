@@ -1,17 +1,17 @@
 //! Persistent user settings, stored as TOML in the OS config directory:
-//! - macOS:   ~/Library/Application Support/benchlab/settings.toml
-//! - Windows: %APPDATA%\benchlab\settings.toml
-//! - Linux:   ~/.config/benchlab/settings.toml
+//! - macOS:   ~/Library/Application Support/psst/settings.toml
+//! - Windows: %APPDATA%\psst\settings.toml
+//! - Linux:   ~/.config/psst/settings.toml
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const APP_DIR: &str = "benchlab";
+pub const APP_DIR: &str = "psst";
 
 /// Directory for config files (settings, themes, spaces).
 pub fn config_dir() -> PathBuf {
-    if let Some(p) = std::env::var_os("BENCHLAB_CONFIG_DIR") {
+    if let Some(p) = std::env::var_os("PSST_CONFIG_DIR") {
         return PathBuf::from(p);
     }
     dirs::config_dir()

@@ -62,7 +62,7 @@ pub fn command_for(spec: &LaunchSpec) -> CommandBuilder {
         cmd.env("COLORTERM", "truecolor");
     }
     if !has("TERM_PROGRAM") {
-        cmd.env("TERM_PROGRAM", "benchlab");
+        cmd.env("TERM_PROGRAM", "psst");
         cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
     }
     let cwd = spec
@@ -103,13 +103,13 @@ impl PtyProcess {
 
         let (tx, rx) = crossbeam_channel::unbounded();
         std::thread::Builder::new()
-            .name("benchlab-pty-writer".into())
+            .name("psst-pty-writer".into())
             .spawn(move || writer_loop(raw_writer, rx))
             .context("starting the PTY writer thread")?;
 
         let exited = Arc::new(AtomicBool::new(false));
         let exited2 = exited.clone();
-        let waiter = std::thread::Builder::new().name("benchlab-pty-wait".into()).spawn(move || {
+        let waiter = std::thread::Builder::new().name("psst-pty-wait".into()).spawn(move || {
             let status = child.wait();
             log::debug!("terminal child exited: {status:?}");
             exited2.store(true, Ordering::SeqCst);
@@ -176,7 +176,7 @@ impl PtyProcess {
         }
         let exited = self.exited.clone();
         let pid = self.pid;
-        let spawned = std::thread::Builder::new().name("benchlab-pty-close".into()).spawn(move || {
+        let spawned = std::thread::Builder::new().name("psst-pty-close".into()).spawn(move || {
             close_child(killer, master, &exited, pid);
         });
         if let Err(e) = spawned {

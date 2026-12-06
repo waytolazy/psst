@@ -1,6 +1,6 @@
-# BenchLab: rules for contributors (human and agent)
+# Psst: rules for contributors (human and agent)
 
-BenchLab is a terminal-first dev workspace written **100% in Rust** (eframe/egui 0.38
+Psst is a terminal-first dev workspace written **100% in Rust** (eframe/egui 0.38
 with wgpu, alacritty_terminal, portable-pty). It must ship on **macOS and Windows**
 (and Linux). The look is **OLED**: true `#000000` black backgrounds and white/gray
 text. Color is used sparingly (errors, diff +/-, terminal ANSI).
@@ -70,6 +70,6 @@ Source: `~/.cargo/registry/src/index.crates.io-*/egui-0.38.0/src`.
 ## Tools
 
 - `scripts/check-all.sh`: clippy for Linux, Windows and macOS (the macOS check uses a stub C compiler and never links).
-- `scripts/shot.sh out.png [wait_secs] ['xdotool cmd' ...]`: runs `target/debug/benchlab` under Xvfb, optionally sends input with xdotool, and saves a PNG you can look at with the read tool. Example:
+- `scripts/shot.sh out.png [wait_secs] ['xdotool cmd' ...]`: runs `target/debug/psst` under Xvfb, optionally sends input with xdotool, and saves a PNG you can look at with the read tool. Example:
   `cargo build && scripts/shot.sh /tmp/a.png 5 "xdotool type 'ls -la'" "xdotool key Return"`
-  Set `BENCHLAB_ARGS=/some/dir` to open a folder. `BENCHLAB_CONFIG_DIR` is a fresh temp dir per run.
+  Set `PSST_ARGS=/some/dir` to open a folder. `PSST_CONFIG_DIR` is a fresh temp dir per run.

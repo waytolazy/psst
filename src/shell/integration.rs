@@ -22,21 +22,21 @@ use super::{LaunchSpec, ShellKind, ShellProfile};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const BASH_FILES: [(&str, &str); 1] = [("benchlab.bash", include_str!("scripts/benchlab.bash"))];
-const FISH_FILES: [(&str, &str); 1] = [("benchlab.fish", include_str!("scripts/benchlab.fish"))];
+const BASH_FILES: [(&str, &str); 1] = [("psst.bash", include_str!("scripts/psst.bash"))];
+const FISH_FILES: [(&str, &str); 1] = [("psst.fish", include_str!("scripts/psst.fish"))];
 const ZSH_FILES: [(&str, &str); 4] = [
     (".zshenv", include_str!("scripts/zsh/.zshenv")),
     (".zprofile", include_str!("scripts/zsh/.zprofile")),
     (".zshrc", include_str!("scripts/zsh/.zshrc")),
     (".zlogin", include_str!("scripts/zsh/.zlogin")),
 ];
-const POWERSHELL_SCRIPT: &str = include_str!("scripts/benchlab.ps1");
+const POWERSHELL_SCRIPT: &str = include_str!("scripts/psst.ps1");
 
 /// Environment variable through which the scripts receive the initial command.
-const INIT_COMMAND_VAR: &str = "BENCHLAB_INIT_COMMAND";
+const INIT_COMMAND_VAR: &str = "PSST_INIT_COMMAND";
 
 /// Variables by which shell startup files and command-line tools recognise
-/// the terminal emulator they run in. When BenchLab itself was started from
+/// the terminal emulator they run in. When Psst itself was started from
 /// another terminal they describe that terminal, not ours; the shells we
 /// start get them blanked. (`VTE_VERSION`, for one, makes `/etc/profile.d/vte.sh`
 /// install its own prompt marks next to ours.)
@@ -192,7 +192,7 @@ fn base_env(host: &Host) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = [
         ("TERM", "xterm-256color"),
         ("COLORTERM", "truecolor"),
-        ("TERM_PROGRAM", "BenchLab"),
+        ("TERM_PROGRAM", "Psst"),
         ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
     ]
     .iter()
@@ -272,7 +272,7 @@ fn zsh(spec: &mut LaunchSpec, host: &Host) -> bool {
     // Always set, so that a stale value can't leak in from our environment.
     let user_zdotdir = user_zdotdir.filter(|z| Path::new(z) != dir);
     spec.env.push((
-        "BENCHLAB_USER_ZDOTDIR".into(),
+        "PSST_USER_ZDOTDIR".into(),
         user_zdotdir.unwrap_or_default(),
     ));
     spec.env.push(("ZDOTDIR".into(), path_string(&dir)));
@@ -287,7 +287,7 @@ fn bash(spec: &mut LaunchSpec, host: &Host) -> bool {
     // startup files itself when the profile asked for a login shell.
     let login = spec.args.iter().any(|a| is_login_flag(a));
     spec.env.push((
-        "BENCHLAB_BASH_LOGIN".into(),
+        "PSST_BASH_LOGIN".into(),
         if login { "1".into() } else { String::new() },
     ));
     spec.args = vec![
@@ -332,7 +332,7 @@ fn powershell_command() -> &'static str {
 
 /// Join a PowerShell script into one line: comment lines and blank lines are
 /// dropped and statements are separated by `;`. The script has to be written
-/// for this (see the header of `scripts/benchlab.ps1`).
+/// for this (see the header of `scripts/psst.ps1`).
 fn minify_powershell(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     for line in source
@@ -450,7 +450,7 @@ fn private_temp_root() -> Option<PathBuf> {
             .unwrap_or_default();
         (0..8u32).find_map(|attempt| {
             let name = format!(
-                "benchlab-shell-{}-{:08x}",
+                "psst-shell-{}-{:08x}",
                 std::process::id(),
                 seed.wrapping_add(attempt)
             );
@@ -573,7 +573,7 @@ pub(crate) mod tests {
                     let spec = host.prepare(&profile("shell", &[], kind), None, integration, None);
                     assert_eq!(env_of(&spec, "TERM"), Some("xterm-256color"));
                     assert_eq!(env_of(&spec, "COLORTERM"), Some("truecolor"));
-                    assert_eq!(env_of(&spec, "TERM_PROGRAM"), Some("BenchLab"));
+                    assert_eq!(env_of(&spec, "TERM_PROGRAM"), Some("Psst"));
                     assert_eq!(
                         env_of(&spec, "TERM_PROGRAM_VERSION"),
                         Some(env!("CARGO_PKG_VERSION"))
@@ -661,7 +661,7 @@ pub(crate) mod tests {
         assert_eq!(spec.args, ["-l"]);
         assert_eq!(env_of(&spec, "ZDOTDIR"), dir.to_str());
         assert_eq!(
-            env_of(&spec, "BENCHLAB_USER_ZDOTDIR"),
+            env_of(&spec, "PSST_USER_ZDOTDIR"),
             Some("/Users/me/.config/zsh")
         );
         assert_eq!(env_of(&spec, INIT_COMMAND_VAR), Some("make test"));
@@ -677,13 +677,13 @@ pub(crate) mod tests {
         // Without a ZDOTDIR of the user's (or with ours, inherited), the
         // variable is passed empty rather than left to chance.
         let spec = TestHost::new(LINUX).prepare(&zsh, None, true, None);
-        assert_eq!(env_of(&spec, "BENCHLAB_USER_ZDOTDIR"), Some(""));
+        assert_eq!(env_of(&spec, "PSST_USER_ZDOTDIR"), Some(""));
         assert_eq!(env_of(&spec, INIT_COMMAND_VAR), None);
         let host = TestHost::new(LINUX);
         let ours = host.script_root.join("zsh");
         let host = host.var("ZDOTDIR", ours.to_str().unwrap());
         assert_eq!(
-            env_of(&host.prepare(&zsh, None, true, None), "BENCHLAB_USER_ZDOTDIR"),
+            env_of(&host.prepare(&zsh, None, true, None), "PSST_USER_ZDOTDIR"),
             Some("")
         );
 
@@ -705,11 +705,11 @@ pub(crate) mod tests {
     #[test]
     fn bash_uses_rcfile() {
         let host = TestHost::new(LINUX);
-        let script = host.script_root.join("bash").join("benchlab.bash");
+        let script = host.script_root.join("bash").join("psst.bash");
         let bash = profile("/bin/bash", &[], ShellKind::Bash);
         let spec = host.prepare(&bash, None, true, Some("  ls -la \n"));
         assert_eq!(spec.args, ["--rcfile", script.to_str().unwrap(), "-i"]);
-        assert_eq!(env_of(&spec, "BENCHLAB_BASH_LOGIN"), Some(""));
+        assert_eq!(env_of(&spec, "PSST_BASH_LOGIN"), Some(""));
         assert_eq!(env_of(&spec, INIT_COMMAND_VAR), Some("ls -la"));
         assert_eq!(env_of(&spec, "CHERE_INVOKING"), None);
         assert_eq!(spec.pending_input, None);
@@ -724,7 +724,7 @@ pub(crate) mod tests {
             (spec.args[0].as_str(), spec.args[2].as_str()),
             ("--rcfile", "-i")
         );
-        assert_eq!(env_of(&spec, "BENCHLAB_BASH_LOGIN"), Some("1"));
+        assert_eq!(env_of(&spec, "PSST_BASH_LOGIN"), Some("1"));
 
         // Git Bash.
         let git_bash = profile(
@@ -737,13 +737,13 @@ pub(crate) mod tests {
             (spec.args[0].as_str(), spec.args[2].as_str()),
             ("--rcfile", "-i")
         );
-        assert_eq!(env_of(&spec, "BENCHLAB_BASH_LOGIN"), Some("1"));
+        assert_eq!(env_of(&spec, "PSST_BASH_LOGIN"), Some("1"));
         assert_eq!(env_of(&spec, "CHERE_INVOKING"), Some("1"));
 
         // Integration off.
         let spec = host.prepare(&login, None, false, Some("ls"));
         assert_eq!(spec.args, ["-l"]);
-        assert_eq!(env_of(&spec, "BENCHLAB_BASH_LOGIN"), None);
+        assert_eq!(env_of(&spec, "PSST_BASH_LOGIN"), None);
         assert_eq!(spec.pending_input.as_deref(), Some("ls\r"));
     }
 
@@ -757,7 +757,7 @@ pub(crate) mod tests {
             .join("shell-integration");
         let fish = profile("/opt/homebrew/bin/fish", &["-l"], ShellKind::Fish);
         let spec = host.prepare(&fish, None, true, Some("cargo run"));
-        let script = host.script_root.join("fish").join("benchlab.fish");
+        let script = host.script_root.join("fish").join("psst.fish");
         let source = format!("source '{}'", script.to_str().unwrap().replace('\'', "\\'"));
         assert_eq!(spec.args, ["-l", "--init-command", source.as_str()]);
         assert_eq!(env_of(&spec, INIT_COMMAND_VAR), Some("cargo run"));
@@ -886,7 +886,7 @@ pub(crate) mod tests {
             Some(r"$E]133;D$E\$E]133;A$E\$E]7;file://testhost/$P$E\$T $P$G$E]133;B$E\")
         );
         assert_eq!(cmd_prompt(Some(""), "h"), cmd_prompt(None, "h"));
-        // Already marked (by the user, or a nested BenchLab): left alone.
+        // Already marked (by the user, or a nested Psst): left alone.
         let marked = r"$E]133;A$E\$P$G";
         assert_eq!(cmd_prompt(Some(marked), "h"), marked);
         // A host name that could break the prompt is left out.
@@ -1042,7 +1042,7 @@ pub(crate) mod tests {
     fn scripts_are_only_rewritten_when_they_differ() {
         let host = TestHost::new(LINUX);
         let bash = profile("/bin/bash", &[], ShellKind::Bash);
-        let script = host.script_root.join("bash").join("benchlab.bash");
+        let script = host.script_root.join("bash").join("psst.bash");
         host.prepare(&bash, None, true, None);
 
         // Preparing again must not touch the file.
@@ -1059,7 +1059,7 @@ pub(crate) mod tests {
             .flatten()
             .map(|e| e.file_name())
             .collect();
-        assert_eq!(leftovers, ["benchlab.bash"], "no temp files left behind");
+        assert_eq!(leftovers, ["psst.bash"], "no temp files left behind");
 
         // Outdated or tampered content is replaced.
         std::fs::write(&script, "echo old version\n").unwrap();
@@ -1099,7 +1099,7 @@ pub(crate) mod tests {
             spec.args
         );
         assert!(!host.script_root.exists());
-        assert!(fallback.join("fish").join("benchlab.fish").is_file());
+        assert!(fallback.join("fish").join("psst.fish").is_file());
 
         // A location that can't be written (a file is in the way).
         let mut host = TestHost::new(LINUX);
@@ -1109,7 +1109,7 @@ pub(crate) mod tests {
         let spec = host.prepare(&bash, None, true, None);
         assert_eq!(
             spec.args[1],
-            fallback.join("bash").join("benchlab.bash").to_str().unwrap()
+            fallback.join("bash").join("psst.bash").to_str().unwrap()
         );
 
         // Nowhere to write at all: the shell starts plain, command typed.
@@ -1170,14 +1170,14 @@ pub(crate) mod tests {
         assert_eq!(spec.program, Path::new("/bin/sh"));
         assert_eq!(spec.pending_input.as_deref(), Some("echo hi\r"));
         assert_eq!(spec.cwd, dirs::home_dir().filter(|h| h.is_dir()));
-        assert_eq!(env_of(&spec, "TERM_PROGRAM"), Some("BenchLab"));
+        assert_eq!(env_of(&spec, "TERM_PROGRAM"), Some("Psst"));
     }
 
     // -- The scripts themselves ------------------------------------------------
 
-    /// Path of a shell to test against: `$BENCHLAB_TEST_<NAME>` or from PATH.
+    /// Path of a shell to test against: `$PSST_TEST_<NAME>` or from PATH.
     pub(crate) fn test_shell(name: &str) -> Option<PathBuf> {
-        let var = format!("BENCHLAB_TEST_{}", name.to_uppercase());
+        let var = format!("PSST_TEST_{}", name.to_uppercase());
         match std::env::var_os(var) {
             Some(path) if !path.is_empty() => Some(PathBuf::from(path)),
             _ => which::which(name).ok(),
@@ -1211,7 +1211,7 @@ pub(crate) mod tests {
             eprintln!("skipped: bash not found");
             return;
         };
-        assert_syntax_ok(&bash, &["-n"], &script_path("benchlab.bash"));
+        assert_syntax_ok(&bash, &["-n"], &script_path("psst.bash"));
     }
 
     #[test]
@@ -1220,7 +1220,7 @@ pub(crate) mod tests {
             eprintln!("skipped: fish not found");
             return;
         };
-        assert_syntax_ok(&fish, &["-n"], &script_path("benchlab.fish"));
+        assert_syntax_ok(&fish, &["-n"], &script_path("psst.fish"));
     }
 
     #[test]
@@ -1244,11 +1244,11 @@ pub(crate) mod tests {
         let file = dir.path().join("minified.ps1");
         std::fs::write(&file, powershell_command()).unwrap();
         let check = "$errors = $null; $tokens = $null; \
-            [void][System.Management.Automation.Language.Parser]::ParseFile($env:BENCHLAB_TEST_SCRIPT, [ref]$tokens, [ref]$errors); \
+            [void][System.Management.Automation.Language.Parser]::ParseFile($env:PSST_TEST_SCRIPT, [ref]$tokens, [ref]$errors); \
             $errors | ForEach-Object { [Console]::Error.WriteLine($_.ToString()) }; exit $errors.Count";
         let output = crate::util::command(&pwsh)
             .args(["-NoProfile", "-NonInteractive", "-Command", check])
-            .env("BENCHLAB_TEST_SCRIPT", &file)
+            .env("PSST_TEST_SCRIPT", &file)
             .output()
             .expect("run pwsh");
         assert!(
@@ -1264,7 +1264,7 @@ pub(crate) mod tests {
             .iter()
             .chain(&FISH_FILES)
             .chain(&ZSH_FILES)
-            .chain(&[("benchlab.ps1", POWERSHELL_SCRIPT)]);
+            .chain(&[("psst.ps1", POWERSHELL_SCRIPT)]);
         for (name, content) in all {
             // (CRLF from a Windows checkout is tolerated and stripped at install time.)
             assert!(

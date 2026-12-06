@@ -128,7 +128,7 @@ impl Explorer {
             .corner_radius(8)
             .inner_margin(16);
         let mut answer: Option<bool> = None;
-        let modal = egui::Modal::new(egui::Id::unique("benchlab-explorer-dialog")).frame(frame).show(ctx, |ui| {
+        let modal = egui::Modal::new(egui::Id::unique("psst-explorer-dialog")).frame(frame).show(ctx, |ui| {
             ui.set_max_width(380.0);
             ui.spacing_mut().item_spacing.y = 6.0;
             ui.add(egui::Label::new(RichText::new(&wording.title).color(theme.text.0).strong()).wrap());

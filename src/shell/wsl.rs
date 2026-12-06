@@ -70,7 +70,7 @@ pub(crate) fn output_with_timeout(
     // The reader ends when the child (and anything holding its stdout) exits
     // or is killed below, so the thread is never leaked for long.
     let reader = std::thread::Builder::new()
-        .name("benchlab-shell-probe".into())
+        .name("psst-shell-probe".into())
         .spawn(move || {
             let mut out = Vec::new();
             let ok = stdout.read_to_end(&mut out).is_ok();
@@ -327,7 +327,7 @@ mod tests {
         let mut cmd = crate::util::command("sh");
         cmd.args(["-c", "echo partial; exit 3"]);
         assert_eq!(output_with_timeout(cmd, Duration::from_secs(10)), None);
-        let cmd = crate::util::command("/nonexistent/benchlab-no-such-program");
+        let cmd = crate::util::command("/nonexistent/psst-no-such-program");
         assert_eq!(output_with_timeout(cmd, Duration::from_secs(10)), None);
     }
 

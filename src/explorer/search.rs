@@ -258,7 +258,7 @@ impl SearchEngine {
         let (commands, command_rx) = unbounded();
         let (result_tx, results) = unbounded();
         let spawned = std::thread::Builder::new()
-            .name("benchlab-explorer-search".into())
+            .name("psst-explorer-search".into())
             .spawn(move || Worker::new(result_tx, waker).run(command_rx));
         if let Err(e) = spawned {
             log::error!("explorer: cannot start the search thread: {e}");
@@ -359,7 +359,7 @@ impl Worker {
                 let cancel = Arc::new(AtomicBool::new(false));
                 self.walking = Some(cancel.clone());
                 let tx = self.walked_tx.clone();
-                let spawned = std::thread::Builder::new().name("benchlab-explorer-index".into()).spawn(move || {
+                let spawned = std::thread::Builder::new().name("psst-explorer-index".into()).spawn(move || {
                     if let Some((files, truncated)) = walk_files(&root, show_hidden, MAX_FILES, &cancel) {
                         let _ = tx.send(Walked { cancel, files, truncated });
                     }

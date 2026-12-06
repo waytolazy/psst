@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>BenchLab</string>
-  <key>CFBundleDisplayName</key><string>BenchLab</string>
-  <key>CFBundleIdentifier</key><string>dev.benchlab.app</string>
-  <key>CFBundleExecutable</key><string>benchlab</string>
-  <key>CFBundleIconFile</key><string>benchlab</string>
+  <key>CFBundleName</key><string>Psst</string>
+  <key>CFBundleDisplayName</key><string>Psst</string>
+  <key>CFBundleIdentifier</key><string>dev.psst.app</string>
+  <key>CFBundleExecutable</key><string>psst</string>
+  <key>CFBundleIconFile</key><string>psst</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>__VERSION__</string>
   <key>CFBundleVersion</key><string>__VERSION__</string>

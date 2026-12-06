@@ -2,7 +2,7 @@
 //! [`prepare`](super::integration::prepare) says, with their output fed to
 //! [`OscScanner`]. Each test is skipped when its shell is not installed.
 //!
-//! `BENCHLAB_TEST_<SHELL>` (e.g. `BENCHLAB_TEST_BASH=/opt/bash-3.2/bin/bash`) picks
+//! `PSST_TEST_<SHELL>` (e.g. `PSST_TEST_BASH=/opt/bash-3.2/bin/bash`) picks
 //! the binary to test instead of the one on `PATH`.
 
 use super::integration::tests::{profile, test_shell, TestHost};
@@ -237,7 +237,7 @@ fn assert_clean_screen(session: &Session, expected_line: &str) {
             !line.contains("133;") && !line.contains("7;file:"),
             "escape sequence leaked: {line:?}"
         );
-        assert!(!line.contains("__benchlab"), "internal name leaked: {line:?}");
+        assert!(!line.contains("__psst"), "internal name leaked: {line:?}");
     }
 }
 
@@ -402,7 +402,7 @@ fn bash_integration() {
         session.text().escape_debug()
     );
     // Nothing of ours leaks into the environment of child processes.
-    session.run("env | grep -c -E '^BENCHLAB_(INIT|BASH|USER)'; echo \"leak-check-done\"");
+    session.run("env | grep -c -E '^PSST_(INIT|BASH|USER)'; echo \"leak-check-done\"");
     assert!(
         session.text().contains("0\r\nleak-check-done"),
         "{}",
@@ -458,7 +458,7 @@ fn bash_login_shell_and_initial_command() {
     );
     assert_eq!(session.count(&ShellEvent::CommandExecuted), 1);
     // It is in the history, and its variable is gone.
-    session.run("history | grep -c 'init-' ; echo \"var=<${BENCHLAB_INIT_COMMAND-unset}> login=<${BENCHLAB_BASH_LOGIN-unset}>\"");
+    session.run("history | grep -c 'init-' ; echo \"var=<${PSST_INIT_COMMAND-unset}> login=<${PSST_BASH_LOGIN-unset}>\"");
     let text = session.text();
     assert!(
         text.contains("2\r\nvar=<unset> login=<unset>"),
@@ -555,7 +555,7 @@ fn zsh_integration() {
         "echo \"zdotdir=<$ZDOTDIR> exported=<$(env | grep -c '^ZDOTDIR=')> saw=<$THEME_SAW>\"",
     );
     session.run("(exit 42)");
-    session.run("echo \"theme=<$THEME_SAW>\"; env | grep -c -E '^BENCHLAB_(INIT|BASH|USER)'; echo leak-check-done");
+    session.run("echo \"theme=<$THEME_SAW>\"; env | grep -c -E '^PSST_(INIT|BASH|USER)'; echo leak-check-done");
     let text = session.text();
     assert!(
         text.contains(&format!(
@@ -617,7 +617,7 @@ fn zsh_initial_command_exported_zdotdir_and_histfile() {
         "{:?}",
         session.events
     );
-    session.run("echo \"zdotdir=<$ZDOTDIR> exported=<$(env | grep -c '^ZDOTDIR=')> init=<$FROM_INIT> var=<${BENCHLAB_INIT_COMMAND-unset}>\"");
+    session.run("echo \"zdotdir=<$ZDOTDIR> exported=<$(env | grep -c '^ZDOTDIR=')> init=<$FROM_INIT> var=<${PSST_INIT_COMMAND-unset}>\"");
     session.run("echo \"histfile=<$HISTFILE>\"; fc -l 1 | grep -c 'init-'");
     let text = session.text();
     assert!(
@@ -681,7 +681,7 @@ fn fish_integration() {
         "{:?}",
         session.events
     );
-    session.run("echo \"var=<$BENCHLAB_INIT_COMMAND>\"");
+    session.run("echo \"var=<$PSST_INIT_COMMAND>\"");
     assert!(session.text().contains("var=<>"));
     assert_clean_screen(&session, "USERPROMPT[0]> false");
 }
@@ -741,7 +741,7 @@ fn powershell_integration() {
     );
 
     // A failing cmdlet, then a native command's exit code.
-    let events = session.run("Get-Item /nonexistent-benchlab-test");
+    let events = session.run("Get-Item /nonexistent-psst-test");
     assert!(events.contains(&finished(1)), "{events:?}");
     let events = session.run("/bin/sh -c 'exit 7'");
     assert!(events.contains(&finished(7)), "{events:?}");
@@ -781,7 +781,7 @@ fn powershell_integration() {
         ]
     ));
     // Our hooks leave no trace in `$Error`: only Get-Item's failure is there.
-    session.run("\"var=<$env:BENCHLAB_INIT_COMMAND> errors=<$($Error.Count)>\"");
+    session.run("\"var=<$env:PSST_INIT_COMMAND> errors=<$($Error.Count)>\"");
     assert!(
         session.text().contains("var=<> errors=<1>"),
         "{}",

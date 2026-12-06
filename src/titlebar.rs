@@ -1,6 +1,6 @@
 //! Window title bar integration. On macOS the native title bar is transparent
 //! and the content runs underneath it, so the traffic lights (close, minimize,
-//! zoom) sit inside BenchLab's tab bar. This module places them, vertically
+//! zoom) sit inside Psst's tab bar. This module places them, vertically
 //! centered in the bar.
 
 /// Height of the top tab bar, in points.

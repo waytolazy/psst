@@ -67,7 +67,7 @@ struct BgImage {
     tex: Option<egui::TextureHandle>,
 }
 
-pub struct BenchLabApp {
+pub struct PsstApp {
     settings: Settings,
     themes: ThemeStore,
     theme: Theme,
@@ -162,7 +162,7 @@ fn take_shortcut(ctx: &egui::Context, mods: Modifiers, key: Key) -> bool {
     })
 }
 
-impl BenchLabApp {
+impl PsstApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let settings = Settings::load();
         let themes = ThemeStore::load();
@@ -186,7 +186,7 @@ impl BenchLabApp {
         });
 
         let profiles = shell::available_profiles();
-        let mut app = BenchLabApp {
+        let mut app = PsstApp {
             explorer: Explorer::new(default_root.clone()),
             git: GitPanel::new(),
             lsp: LspManager::new(),
@@ -1004,7 +1004,7 @@ impl BenchLabApp {
         }
     }
 
-    /// The "+" menu (mirrors BenchLab): Terminal, Blocks, Agents ▸, Privacy,
+    /// The "+" menu (mirrors Psst): Terminal, Blocks, Agents ▸, Privacy,
     /// Editor, Preview, Git Graph, plus a shell picker.
     fn new_tab_menu(&mut self, ui: &mut egui::Ui) {
         let t = self.theme.clone();
@@ -1307,7 +1307,7 @@ impl BenchLabApp {
         let t = self.theme.clone();
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(10.0));
-            ui.label(RichText::new("benchlab").size(32.0).color(t.text.0));
+            ui.label(RichText::new("psst").size(32.0).color(t.text.0));
             ui.add_space(14.0);
             let p = primary();
             let rows = [
@@ -1638,7 +1638,7 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, ic: &str, tip: &str) -> egui::Respo
         .on_hover_text(tip)
 }
 
-impl eframe::App for BenchLabApp {
+impl eframe::App for PsstApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.lsp.poll();
         if !self.spawn_queue.is_empty() {

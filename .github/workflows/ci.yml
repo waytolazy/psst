@@ -48,23 +48,23 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           scripts/bundle-macos.sh ${{ matrix.target }}
-          cd dist && ditto -c -k --keepParent BenchLab.app BenchLab-${{ matrix.target }}.zip
+          cd dist && ditto -c -k --keepParent Psst.app Psst-${{ matrix.target }}.zip
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/benchlab.exe dist/BenchLab.exe
-          Compress-Archive -Path dist/BenchLab.exe -DestinationPath dist/BenchLab-${{ matrix.target }}.zip
+          Copy-Item target/${{ matrix.target }}/release/psst.exe dist/Psst.exe
+          Compress-Archive -Path dist/Psst.exe -DestinationPath dist/Psst-${{ matrix.target }}.zip
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
           mkdir -p dist
-          tar -C target/${{ matrix.target }}/release -czf dist/BenchLab-${{ matrix.target }}.tar.gz benchlab
+          tar -C target/${{ matrix.target }}/release -czf dist/Psst-${{ matrix.target }}.tar.gz psst
 
       - uses: actions/upload-artifact@v4
         with:
-          name: BenchLab-${{ matrix.target }}
+          name: Psst-${{ matrix.target }}
           path: |
             dist/*.zip
             dist/*.tar.gz

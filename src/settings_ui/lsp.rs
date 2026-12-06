@@ -150,7 +150,7 @@ impl LspEditor {
             ui,
             t,
             "Language Servers",
-            "Completions, diagnostics and go-to-definition in the editor. BenchLab starts the servers \
+            "Completions, diagnostics and go-to-definition in the editor. Psst starts the servers \
              listed here but does not install them: each command must be on your PATH.",
         );
         widgets::switch_row(

@@ -1,6 +1,6 @@
-# BenchLab shell integration for PowerShell (Windows PowerShell 5.1 and PowerShell 7+).
+# Psst shell integration for PowerShell (Windows PowerShell 5.1 and PowerShell 7+).
 #
-# BenchLab starts PowerShell with `-NoExit -Command <this script>`, after the
+# Psst starts PowerShell with `-NoExit -Command <this script>`, after the
 # user's profile has run. The script is passed inline, as one line, so the
 # execution policy never blocks it; for that reason it must not contain
 # double quotes, block comments or trailing comments, each statement must end
@@ -11,32 +11,32 @@
 # prompts and commands (OSC 133 A/B/C/D). `$?` and `$LASTEXITCODE` reach the
 # wrapped prompt, and the next command line, unchanged.
 
-if (-not (Get-Variable -Name __benchlab -Scope Global -ErrorAction Ignore)) {
-    $global:__benchlab = @{
+if (-not (Get-Variable -Name __psst -Scope Global -ErrorAction Ignore)) {
+    $global:__psst = @{
         Installed = $false
         Prompt = $function:prompt
         ReadLine = $null
         HistoryId = -1
         Running = $false
         Usable = $false
-        Init = $env:BENCHLAB_INIT_COMMAND
+        Init = $env:PSST_INIT_COMMAND
     }
-    $env:BENCHLAB_INIT_COMMAND = $null
+    $env:PSST_INIT_COMMAND = $null
 }
 
-$global:__benchlab.Usable = $Host.Name -eq 'ConsoleHost' -and $Host.UI.SupportsVirtualTerminal
+$global:__psst.Usable = $Host.Name -eq 'ConsoleHost' -and $Host.UI.SupportsVirtualTerminal
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
-    $global:__benchlab.Usable = $false
+    $global:__psst.Usable = $false
 }
 
-if ($global:__benchlab.Usable -and -not $global:__benchlab.Installed) {
-    $global:__benchlab.Installed = $true
+if ($global:__psst.Usable -and -not $global:__psst.Installed) {
+    $global:__psst.Installed = $true
 
     function global:prompt {
         $ok = $global:?
         Set-StrictMode -Off
         $exit = $global:LASTEXITCODE
-        $state = $global:__benchlab
+        $state = $global:__psst
         $esc = [string][char]27
         $bel = [string][char]7
         $out = ''
@@ -81,9 +81,9 @@ if ($global:__benchlab.Usable -and -not $global:__benchlab.Installed) {
             $state.ReadLine = $function:PSConsoleHostReadLine
             function global:PSConsoleHostReadLine {
                 $Host.UI.Write([string][char]27 + ']133;B' + [string][char]7)
-                $line = & $global:__benchlab.ReadLine
+                $line = & $global:__psst.ReadLine
                 if ($line -match '\S') {
-                    $global:__benchlab.Running = $true
+                    $global:__psst.Running = $true
                     $Host.UI.Write([string][char]27 + ']133;C' + [string][char]7)
                 }
                 $line
@@ -115,20 +115,20 @@ if ($global:__benchlab.Usable -and -not $global:__benchlab.Installed) {
     }
 }
 
-# A BenchLab privacy tab keeps no PSReadLine history file.
-if ($env:BENCHLAB_PRIVATE) {
+# A Psst privacy tab keeps no PSReadLine history file.
+if ($env:PSST_PRIVATE) {
     if (Get-Command Set-PSReadLineOption -ErrorAction Ignore) {
         Set-PSReadLineOption -HistorySaveStyle SaveNothing
     }
 }
 
-# BenchLab passes a command to run at startup (e.g. a task) in BENCHLAB_INIT_COMMAND.
-if ($global:__benchlab.Init) {
-    if ($global:__benchlab.Installed) {
-        $global:__benchlab.Running = $true
+# Psst passes a command to run at startup (e.g. a task) in PSST_INIT_COMMAND.
+if ($global:__psst.Init) {
+    if ($global:__psst.Installed) {
+        $global:__psst.Running = $true
         $Host.UI.Write([string][char]27 + ']133;C' + [string][char]7)
     }
-    $global:__benchlab.Command = $global:__benchlab.Init
-    $global:__benchlab.Init = $null
-    Invoke-Expression $global:__benchlab.Command
+    $global:__psst.Command = $global:__psst.Init
+    $global:__psst.Init = $null
+    Invoke-Expression $global:__psst.Command
 }

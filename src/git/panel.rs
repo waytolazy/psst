@@ -683,7 +683,7 @@ impl GitPanel {
             snap.count(Section::Conflicts),
         );
         let busy = self.op.is_some();
-        let id = Id::unique("benchlab-git-commit-message");
+        let id = Id::unique("psst-git-commit-message");
         let focused = ui.memory(|m| m.has_focus(id));
         if focused {
             // Cmd+Enter (macOS) / Ctrl+Enter. Ctrl+Enter is also accepted on

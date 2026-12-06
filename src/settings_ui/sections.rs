@@ -188,7 +188,7 @@ impl SettingsWindow {
 
     pub(super) fn about(&mut self, ui: &mut egui::Ui, t: &Theme) {
         widgets::heading(ui, t, "About", "");
-        ui.label(RichText::new("BenchLab").size(22.0).color(t.text.0));
+        ui.label(RichText::new("Psst").size(22.0).color(t.text.0));
         ui.add_space(2.0);
         ui.label(RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION"))).color(t.text_dim.0));
         ui.add_space(8.0);

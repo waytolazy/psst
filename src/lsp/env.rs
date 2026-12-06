@@ -133,7 +133,7 @@ fn login_shell_path() -> Option<OsString> {
 }
 
 #[cfg(unix)]
-const PATH_MARKER: &str = "__BENCHLAB_PATH__";
+const PATH_MARKER: &str = "__PSST_PATH__";
 
 /// Ask `shell` (run as an interactive login shell, so version managers set
 /// up in rc files are active) for its `PATH`.
@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(resolve("", cwd.path()), None);
         assert_eq!(resolve("   ", cwd.path()), None);
         assert_eq!(
-            resolve("benchlab-no-such-language-server-7f3a", cwd.path()),
+            resolve("psst-no-such-language-server-7f3a", cwd.path()),
             None
         );
     }

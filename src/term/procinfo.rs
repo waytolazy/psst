@@ -30,7 +30,7 @@ fn worker() -> Option<&'static Worker> {
     *WORKER.get_or_init(|| {
         let w: &'static Worker =
             Box::leak(Box::new(Worker { entries: Mutex::new(Vec::new()), wake: Condvar::new() }));
-        match std::thread::Builder::new().name("benchlab-procinfo".into()).spawn(move || run(w)) {
+        match std::thread::Builder::new().name("psst-procinfo".into()).spawn(move || run(w)) {
             Ok(_) => Some(w),
             Err(e) => {
                 log::warn!("procinfo worker unavailable: {e}");

@@ -1,14 +1,14 @@
-# BenchLab shell integration for zsh (login shells); see .zshenv.
+# Psst shell integration for zsh (login shells); see .zshenv.
 
-if (( ${+functions[__benchlab_zdotdir_restore]} )); then
-    '__benchlab_zdotdir_restore'
+if (( ${+functions[__psst_zdotdir_restore]} )); then
+    '__psst_zdotdir_restore'
 fi
 {
-    if [[ -r "${ZDOTDIR-$HOME}/.zprofile" && ! "${ZDOTDIR-$HOME}/.zprofile" -ef "${__benchlab_zdotdir-}/.zprofile" ]]; then
+    if [[ -r "${ZDOTDIR-$HOME}/.zprofile" && ! "${ZDOTDIR-$HOME}/.zprofile" -ef "${__psst_zdotdir-}/.zprofile" ]]; then
         'builtin' 'source' '--' "${ZDOTDIR-$HOME}/.zprofile"
     fi
 } always {
-    if (( ${+functions[__benchlab_zdotdir_hijack]} )); then
-        '__benchlab_zdotdir_hijack'
+    if (( ${+functions[__psst_zdotdir_hijack]} )); then
+        '__psst_zdotdir_hijack'
     fi
 }
