@@ -13,6 +13,10 @@ impl Hex {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Hex(Color32::from_rgb(r, g, b))
     }
+    /// Opaque color from a `0xRRGGBB` literal.
+    pub const fn from_u32(rgb: u32) -> Self {
+        Hex::rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    }
     pub fn to_hex(self) -> String {
         let [r, g, b, a] = self.0.to_srgba_unmultiplied();
         if a == 255 {
@@ -63,6 +67,8 @@ impl From<Hex> for Color32 {
 #[serde(default)]
 pub struct Theme {
     pub name: String,
+    /// `false` for light themes: egui's light widget visuals are used as the base.
+    pub dark: bool,
     /// Window / app background.
     pub bg: Hex,
     /// Sidebars, header, status bar.
@@ -107,6 +113,7 @@ impl Theme {
     pub fn oled() -> Self {
         Theme {
             name: "OLED".into(),
+            dark: true,
             bg: Hex::rgb(0, 0, 0),
             panel: Hex::rgb(0, 0, 0),
             surface: Hex::rgb(18, 18, 18),
@@ -180,9 +187,397 @@ impl Theme {
         }
     }
 
+    /// Near-black neutral grays: a softer take on OLED for LCD panels.
+    pub fn graphite() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Graphite".into(),
+            bg: h(0x0b0b0b),
+            panel: h(0x0f0f0f),
+            surface: h(0x1a1a1a),
+            surface_active: h(0x262626),
+            border: h(0x232323),
+            text: h(0xe4e4e4),
+            text_dim: h(0x9a9a9a),
+            text_faint: h(0x5c5c5c),
+            accent: h(0xf2f2f2),
+            selection: h(0x3a3a3a),
+            term_bg: h(0x0b0b0b),
+            term_fg: h(0xdcdcdc),
+            term_cursor: h(0xf2f2f2),
+            term_selection: h(0x3d3d3d),
+            ansi: palette([
+                0x1a1a1a, 0xd76f6f, 0x8fb78f, 0xd7c387, 0x87a5cd, 0xaf91cd, 0x87c3c3, 0xc8c8c8,
+                0x6a6a6a, 0xf08a8a, 0xa8d6a8, 0xebdca0, 0xa0bee6, 0xc8aae6, 0xa0dcdc, 0xffffff,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// A clean light theme: white paper, ink-black text, restrained colors.
+    pub fn paper() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Paper".into(),
+            dark: false,
+            bg: h(0xffffff),
+            panel: h(0xf7f7f5),
+            surface: h(0xededea),
+            surface_active: h(0xe1e1dd),
+            border: h(0xdcdcd8),
+            text: h(0x1a1a1a),
+            text_dim: h(0x5f5f5c),
+            text_faint: h(0xa3a39f),
+            accent: h(0x111111),
+            selection: h(0xd5dbe6),
+            error: h(0xb3261e),
+            warning: h(0x8a6100),
+            success: h(0x1e7b34),
+            info: h(0x1f5fa8),
+            term_bg: h(0xffffff),
+            term_fg: h(0x1f1f1f),
+            term_cursor: h(0x111111),
+            term_selection: h(0xd5dbe6),
+            ansi: palette([
+                0x1a1a1a, 0xb3261e, 0x1e7b34, 0x8a6100, 0x1f5fa8, 0x8b3fa0, 0x0f7b83, 0x6e6e6a,
+                0x57575a, 0xd1362d, 0x2a9647, 0xa67700, 0x2f78cf, 0xa655bd, 0x1697a0, 0x8c8c88,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Kanagawa (wave) by rebelot.
+    pub fn kanagawa() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Kanagawa".into(),
+            bg: h(0x1f1f28),
+            panel: h(0x16161d),
+            surface: h(0x2a2a37),
+            surface_active: h(0x363646),
+            border: h(0x2a2a37),
+            text: h(0xdcd7ba),
+            text_dim: h(0xa6a69c),
+            text_faint: h(0x727169),
+            accent: h(0x7e9cd8),
+            selection: h(0x2d4f67),
+            error: h(0xe82424),
+            warning: h(0xff9e3b),
+            success: h(0x98bb6c),
+            info: h(0x7fb4ca),
+            term_bg: h(0x1f1f28),
+            term_fg: h(0xdcd7ba),
+            term_cursor: h(0xc8c093),
+            term_selection: h(0x2d4f67),
+            ansi: palette([
+                0x16161d, 0xc34043, 0x76946a, 0xc0a36e, 0x7e9cd8, 0x957fb8, 0x6a9589, 0xc8c093,
+                0x727169, 0xe82424, 0x98bb6c, 0xe6c384, 0x7fb4ca, 0x938aa9, 0x7aa89f, 0xdcd7ba,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Catppuccin Mocha.
+    pub fn catppuccin_mocha() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Catppuccin Mocha".into(),
+            bg: h(0x1e1e2e),
+            panel: h(0x181825),
+            surface: h(0x313244),
+            surface_active: h(0x45475a),
+            border: h(0x313244),
+            text: h(0xcdd6f4),
+            text_dim: h(0xa6adc8),
+            text_faint: h(0x6c7086),
+            accent: h(0xcba6f7),
+            selection: h(0x45475a),
+            error: h(0xf38ba8),
+            warning: h(0xf9e2af),
+            success: h(0xa6e3a1),
+            info: h(0x89b4fa),
+            term_bg: h(0x1e1e2e),
+            term_fg: h(0xcdd6f4),
+            term_cursor: h(0xf5e0dc),
+            term_selection: h(0x585b70),
+            ansi: palette([
+                0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de,
+                0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Rosé Pine (main variant).
+    pub fn rose_pine() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Rosé Pine".into(),
+            bg: h(0x191724),
+            panel: h(0x1f1d2e),
+            surface: h(0x26233a),
+            surface_active: h(0x403d52),
+            border: h(0x2a273f),
+            text: h(0xe0def4),
+            text_dim: h(0x908caa),
+            text_faint: h(0x6e6a86),
+            accent: h(0xebbcba),
+            selection: h(0x403d52),
+            error: h(0xeb6f92),
+            warning: h(0xf6c177),
+            success: h(0x9ccfd8),
+            info: h(0xc4a7e7),
+            term_bg: h(0x191724),
+            term_fg: h(0xe0def4),
+            term_cursor: h(0xe0def4),
+            term_selection: h(0x403d52),
+            ansi: palette([
+                0x26233a, 0xeb6f92, 0x31748f, 0xf6c177, 0x9ccfd8, 0xc4a7e7, 0xebbcba, 0xe0def4,
+                0x6e6a86, 0xeb6f92, 0x31748f, 0xf6c177, 0x9ccfd8, 0xc4a7e7, 0xebbcba, 0xe0def4,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Tokyo Night (night variant) by folke / enkia.
+    pub fn tokyo_night() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Tokyo Night".into(),
+            bg: h(0x1a1b26),
+            panel: h(0x16161e),
+            surface: h(0x1f2335),
+            surface_active: h(0x292e42),
+            border: h(0x24283b),
+            text: h(0xc0caf5),
+            text_dim: h(0x9aa5ce),
+            text_faint: h(0x565f89),
+            accent: h(0x7aa2f7),
+            selection: h(0x283457),
+            error: h(0xf7768e),
+            warning: h(0xe0af68),
+            success: h(0x9ece6a),
+            info: h(0x7dcfff),
+            term_bg: h(0x1a1b26),
+            term_fg: h(0xc0caf5),
+            term_cursor: h(0xc0caf5),
+            term_selection: h(0x283457),
+            ansi: palette([
+                0x15161e, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xa9b1d6,
+                0x414868, 0xf7768e, 0x9ece6a, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xc0caf5,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Nord by Arctic Ice Studio.
+    pub fn nord() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Nord".into(),
+            bg: h(0x2e3440),
+            panel: h(0x2e3440),
+            surface: h(0x3b4252),
+            surface_active: h(0x434c5e),
+            border: h(0x3b4252),
+            text: h(0xd8dee9),
+            text_dim: h(0x9da5b4),
+            text_faint: h(0x616e88),
+            accent: h(0x88c0d0),
+            selection: h(0x434c5e),
+            error: h(0xbf616a),
+            warning: h(0xebcb8b),
+            success: h(0xa3be8c),
+            info: h(0x81a1c1),
+            term_bg: h(0x2e3440),
+            term_fg: h(0xd8dee9),
+            term_cursor: h(0xd8dee9),
+            term_selection: h(0x4c566a),
+            ansi: palette([
+                0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+                0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Dracula.
+    pub fn dracula() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Dracula".into(),
+            bg: h(0x282a36),
+            panel: h(0x21222c),
+            surface: h(0x343746),
+            surface_active: h(0x44475a),
+            border: h(0x3a3d4d),
+            text: h(0xf8f8f2),
+            text_dim: h(0xa9adc1),
+            text_faint: h(0x6272a4),
+            accent: h(0xbd93f9),
+            selection: h(0x44475a),
+            error: h(0xff5555),
+            warning: h(0xffb86c),
+            success: h(0x50fa7b),
+            info: h(0x8be9fd),
+            term_bg: h(0x282a36),
+            term_fg: h(0xf8f8f2),
+            term_cursor: h(0xf8f8f2),
+            term_selection: h(0x44475a),
+            ansi: palette([
+                0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
+                0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Everforest (dark, medium contrast) by sainnhe.
+    pub fn everforest() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Everforest".into(),
+            bg: h(0x2d353b),
+            panel: h(0x232a2e),
+            surface: h(0x343f44),
+            surface_active: h(0x3d484d),
+            border: h(0x3d484d),
+            text: h(0xd3c6aa),
+            text_dim: h(0x9da9a0),
+            text_faint: h(0x7a8478),
+            accent: h(0xa7c080),
+            selection: h(0x543a48),
+            error: h(0xe67e80),
+            warning: h(0xdbbc7f),
+            success: h(0xa7c080),
+            info: h(0x7fbbb3),
+            term_bg: h(0x2d353b),
+            term_fg: h(0xd3c6aa),
+            term_cursor: h(0xd3c6aa),
+            term_selection: h(0x543a48),
+            // Bright black is grey0 instead of the upstream bg3 so dim output
+            // (e.g. shell autosuggestions) stays readable.
+            ansi: palette([
+                0x475258, 0xe67e80, 0xa7c080, 0xdbbc7f, 0x7fbbb3, 0xd699b6, 0x83c092, 0xd3c6aa,
+                0x7a8478, 0xe67e80, 0xa7c080, 0xdbbc7f, 0x7fbbb3, 0xd699b6, 0x83c092, 0xd3c6aa,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// Solarized Dark by Ethan Schoonover.
+    pub fn solarized_dark() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "Solarized Dark".into(),
+            bg: h(0x002b36),
+            panel: h(0x00212b),
+            // base02 is the only palette tone light enough to read as "raised"
+            // while keeping body text at AA contrast, so hover sits just below it.
+            surface: h(0x04303b),
+            surface_active: h(0x073642),
+            border: h(0x0a3d4a),
+            text: h(0x93a1a1),
+            text_dim: h(0x657b83),
+            text_faint: h(0x586e75),
+            accent: h(0x268bd2),
+            selection: h(0x073642),
+            error: h(0xdc322f),
+            warning: h(0xb58900),
+            success: h(0x859900),
+            info: h(0x2aa198),
+            term_bg: h(0x002b36),
+            term_fg: h(0x839496),
+            term_cursor: h(0x93a1a1),
+            term_selection: h(0x073642),
+            // The canonical mapping uses base tones for most bright colors
+            // (bright black equals the background). Like most modern ports,
+            // keep bright black readable and the brights colorful.
+            ansi: palette([
+                0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
+                0x586e75, 0xcb4b16, 0x859900, 0xb58900, 0x268bd2, 0x6c71c4, 0x2aa198, 0xfdf6e3,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
+    /// GitHub Dark (default) from Primer.
+    pub fn github_dark() -> Self {
+        let h = Hex::from_u32;
+        Theme {
+            name: "GitHub Dark".into(),
+            bg: h(0x0d1117),
+            panel: h(0x010409),
+            surface: h(0x161b22),
+            surface_active: h(0x21262d),
+            border: h(0x30363d),
+            text: h(0xe6edf3),
+            text_dim: h(0x8b949e),
+            text_faint: h(0x6e7681),
+            accent: h(0x58a6ff),
+            selection: h(0x1e4273),
+            error: h(0xf85149),
+            warning: h(0xd29922),
+            success: h(0x3fb950),
+            info: h(0x58a6ff),
+            term_bg: h(0x0d1117),
+            term_fg: h(0xe6edf3),
+            term_cursor: h(0xe6edf3),
+            term_selection: h(0x1e4273),
+            ansi: palette([
+                0x484f58, 0xff7b72, 0x3fb950, 0xd29922, 0x58a6ff, 0xbc8cff, 0x39c5cf, 0xb1bac4,
+                0x6e7681, 0xffa198, 0x56d364, 0xe3b341, 0x79c0ff, 0xd2a8ff, 0x56d4dd, 0xffffff,
+            ]),
+            ..Theme::oled()
+        }
+    }
+
     /// Bundled presets. The first entry is the default.
     pub fn presets() -> Vec<Theme> {
-        vec![Theme::oled(), Theme::oled_mono()]
+        vec![
+            Theme::oled(),
+            Theme::oled_mono(),
+            Theme::graphite(),
+            Theme::paper(),
+            Theme::kanagawa(),
+            Theme::catppuccin_mocha(),
+            Theme::rose_pine(),
+            Theme::tokyo_night(),
+            Theme::nord(),
+            Theme::dracula(),
+            Theme::everforest(),
+            Theme::solarized_dark(),
+            Theme::github_dark(),
+        ]
+    }
+
+    /// Parse a theme file. Unlike plain deserialization (where every field is
+    /// optional and falls back to OLED), this rejects files that are not
+    /// recognizably themes: `bg` and `text` must be present.
+    pub fn from_toml(src: &str) -> anyhow::Result<Theme> {
+        let table: toml::Table = toml::from_str(src)?;
+        for key in ["bg", "text"] {
+            anyhow::ensure!(table.contains_key(key), "not a theme file: `{key}` is missing");
+        }
+        let theme: Theme = table.try_into()?;
+        Ok(theme.sanitized())
+    }
+
+    /// Serialize to the TOML format read by [`Theme::from_toml`].
+    pub fn to_toml(&self) -> anyhow::Result<String> {
+        Ok(toml::to_string_pretty(self)?)
+    }
+
+    /// Trim the name and clamp the background image parameters into range.
+    pub fn sanitized(mut self) -> Self {
+        let trimmed = self.name.trim();
+        if trimmed.len() != self.name.len() {
+            self.name = trimmed.to_string();
+        }
+        let finite_or = |v: f32, default: f32| if v.is_finite() { v } else { default };
+        self.background_opacity = finite_or(self.background_opacity, 0.25).clamp(0.0, 1.0);
+        self.background_blur = finite_or(self.background_blur, 0.0).clamp(0.0, MAX_BACKGROUND_BLUR);
+        self
     }
 
     /// Background fill for panes. Translucent when a background image is set so
@@ -200,9 +595,9 @@ impl Theme {
     /// Apply this theme to egui's global style.
     pub fn apply(&self, ctx: &egui::Context) {
         use egui::{Stroke, Visuals};
-        let mut v = Visuals::dark();
+        let mut v = if self.dark { Visuals::dark() } else { Visuals::light() };
         let c = |h: Hex| h.0;
-        v.dark_mode = true;
+        v.dark_mode = self.dark;
         v.override_text_color = Some(c(self.text));
         v.panel_fill = c(self.panel);
         v.window_fill = c(self.panel);
@@ -251,10 +646,47 @@ impl Theme {
         v.window_corner_radius = 8.into();
         v.menu_corner_radius = 6.into();
 
+        // Both slots get the same visuals so the OS light/dark setting can
+        // never swap the app's colors behind the user's back.
         ctx.set_visuals_of(egui::Theme::Dark, v.clone());
         ctx.set_visuals_of(egui::Theme::Light, v);
-        ctx.set_theme(egui::ThemePreference::Dark);
+        ctx.set_theme(if self.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
     }
+}
+
+/// Largest accepted background blur radius, in pixels.
+pub const MAX_BACKGROUND_BLUR: f32 = 64.0;
+
+/// Sixteen ANSI colors from `0xRRGGBB` literals.
+const fn palette(rgb: [u32; 16]) -> [Hex; 16] {
+    let mut out = [Hex::rgb(0, 0, 0); 16];
+    let mut i = 0;
+    while i < 16 {
+        out[i] = Hex::from_u32(rgb[i]);
+        i += 1;
+    }
+    out
+}
+
+/// WCAG 2 relative luminance of an (opaque) sRGB color, `0.0..=1.0`.
+pub fn relative_luminance(color: Color32) -> f32 {
+    let channel = |v: u8| {
+        let c = f32::from(v) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+}
+
+/// WCAG 2 contrast ratio between two colors, `1.0..=21.0`. Body text should
+/// reach 4.5 against its background.
+pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 #[cfg(test)]
@@ -285,5 +717,152 @@ mod tests {
         let s = toml::to_string(&t).unwrap();
         let back: Theme = toml::from_str(&s).unwrap();
         assert_eq!(t, back);
+    }
+
+    #[test]
+    fn from_u32_matches_rgb() {
+        assert_eq!(Hex::from_u32(0x12abef), Hex::rgb(0x12, 0xab, 0xef));
+        assert_eq!(Hex::from_u32(0x12abef).to_hex(), "#12abef");
+    }
+
+    #[test]
+    fn oled_default_is_unchanged() {
+        let t = Theme::default();
+        assert_eq!(t.name, "OLED");
+        assert!(t.dark);
+        assert_eq!(t.text, Hex::rgb(236, 236, 236));
+        assert_eq!(t.accent, Hex::rgb(255, 255, 255));
+        assert_eq!(t.ansi[1], Hex::rgb(215, 95, 95));
+        assert_eq!(t.background_image, None);
+    }
+
+    #[test]
+    fn presets_are_ordered_and_uniquely_named() {
+        let presets = Theme::presets();
+        let names: Vec<&str> = presets.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "OLED",
+                "OLED Mono",
+                "Graphite",
+                "Paper",
+                "Kanagawa",
+                "Catppuccin Mocha",
+                "Rosé Pine",
+                "Tokyo Night",
+                "Nord",
+                "Dracula",
+                "Everforest",
+                "Solarized Dark",
+                "GitHub Dark",
+            ]
+        );
+        let unique: std::collections::HashSet<&str> = names.iter().copied().collect();
+        assert_eq!(unique.len(), names.len());
+        assert_eq!(presets[0], Theme::default());
+    }
+
+    #[test]
+    fn every_preset_roundtrips_through_toml() {
+        for t in Theme::presets() {
+            let s = t.to_toml().unwrap();
+            assert_eq!(Theme::from_toml(&s).unwrap(), t, "{}", t.name);
+        }
+    }
+
+    #[test]
+    fn contrast_ratio_matches_wcag_reference_values() {
+        let (black, white) = (Color32::BLACK, Color32::WHITE);
+        assert!((contrast_ratio(black, white) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(white, black) - 21.0).abs() < 0.01);
+        assert!((contrast_ratio(white, white) - 1.0).abs() < 0.001);
+        // #767676 on white is the canonical "just passes AA" gray (4.54:1).
+        let gray = Color32::from_rgb(0x76, 0x76, 0x76);
+        assert!((contrast_ratio(gray, white) - 4.54).abs() < 0.01);
+    }
+
+    #[test]
+    fn every_preset_is_readable() {
+        for t in Theme::presets() {
+            let ratio = |fg: Hex, bg: Hex| contrast_ratio(fg.0, bg.0);
+            let n = &t.name;
+            assert!(ratio(t.text, t.bg) >= 4.5, "{n}: text on bg {}", ratio(t.text, t.bg));
+            assert!(ratio(t.text, t.panel) >= 4.5, "{n}: text on panel");
+            assert!(ratio(t.text, t.surface_active) >= 4.5, "{n}: text on active surface");
+            assert!(ratio(t.text, t.selection) >= 4.5, "{n}: text on selection");
+            assert!(ratio(t.term_fg, t.term_bg) >= 4.5, "{n}: terminal fg on bg");
+            assert!(ratio(t.term_fg, t.term_selection) >= 3.0, "{n}: terminal fg on selection");
+            assert!(ratio(t.term_cursor, t.term_bg) >= 3.0, "{n}: terminal cursor");
+            assert!(ratio(t.text_dim, t.bg) >= 3.0, "{n}: dim text on bg");
+            assert!(ratio(t.text_dim, t.panel) >= 3.0, "{n}: dim text on panel");
+            for (what, c) in [
+                ("accent", t.accent),
+                ("error", t.error),
+                ("warning", t.warning),
+                ("success", t.success),
+                ("info", t.info),
+            ] {
+                assert!(ratio(c, t.bg) >= 3.0, "{n}: {what} on bg {}", ratio(c, t.bg));
+            }
+        }
+    }
+
+    #[test]
+    fn light_and_dark_flags_match_backgrounds() {
+        for t in Theme::presets() {
+            let bg_is_dark = relative_luminance(t.bg.0) < 0.5;
+            assert_eq!(t.dark, bg_is_dark, "{}", t.name);
+        }
+        assert!(!Theme::paper().dark);
+    }
+
+    #[test]
+    fn missing_dark_flag_defaults_to_dark() {
+        let t = Theme::from_toml("name = \"Old\"\nbg = \"#101010\"\ntext = \"#eeeeee\"\n").unwrap();
+        assert!(t.dark);
+        assert_eq!(t.name, "Old");
+        assert_eq!(t.bg, Hex::rgb(16, 16, 16));
+        // Unspecified colors fall back to OLED.
+        assert_eq!(t.border, Theme::oled().border);
+    }
+
+    #[test]
+    fn from_toml_rejects_non_themes() {
+        assert!(Theme::from_toml("").is_err());
+        assert!(Theme::from_toml("theme = \"OLED\"\nui_scale = 1.0\n").is_err());
+        assert!(Theme::from_toml("this is = = not toml").is_err());
+        assert!(Theme::from_toml("bg = \"#000000\"").is_err(), "text missing");
+        assert!(Theme::from_toml("bg = \"nope\"\ntext = \"#ffffff\"").is_err(), "bad color");
+        assert!(Theme::from_toml("bg = 3\ntext = \"#ffffff\"").is_err(), "wrong type");
+        assert!(Theme::from_toml("bg = \"#000\"\ntext = \"#fff\"\nansi = [\"#000000\"]").is_err(), "short ansi");
+    }
+
+    #[test]
+    fn sanitized_clamps_background_and_trims_name() {
+        let t = Theme {
+            name: "  Mine \n".into(),
+            background_opacity: 7.0,
+            background_blur: f32::NAN,
+            ..Theme::oled()
+        }
+        .sanitized();
+        assert_eq!(t.name, "Mine");
+        assert_eq!(t.background_opacity, 1.0);
+        assert_eq!(t.background_blur, 0.0);
+        let t = Theme { background_opacity: f32::INFINITY, background_blur: 1e9, ..Theme::oled() }.sanitized();
+        assert_eq!(t.background_opacity, 0.25);
+        assert_eq!(t.background_blur, MAX_BACKGROUND_BLUR);
+    }
+
+    #[test]
+    fn light_theme_applies_light_visuals() {
+        let ctx = egui::Context::default();
+        Theme::paper().apply(&ctx);
+        assert!(!ctx.global_style().visuals.dark_mode);
+        assert_eq!(ctx.global_style().visuals.panel_fill, Theme::paper().panel.0);
+        Theme::oled().apply(&ctx);
+        assert!(ctx.global_style().visuals.dark_mode);
+        assert_eq!(ctx.global_style().visuals.panel_fill, Color32::BLACK);
     }
 }
