@@ -35,6 +35,7 @@ pub struct Hit {
 }
 
 impl Hit {
+    /// The file name.
     pub fn name(&self) -> &str {
         &self.rel[self.name_start..]
     }
@@ -252,6 +253,7 @@ pub struct SearchEngine {
 }
 
 impl SearchEngine {
+    /// Start the search thread. Nothing is indexed until [`Self::index`].
     pub fn new(waker: Waker) -> Self {
         let (commands, command_rx) = unbounded();
         let (result_tx, results) = unbounded();
@@ -270,6 +272,8 @@ impl SearchEngine {
         let _ = self.commands.send(Command::Index { root: root.to_path_buf(), show_hidden, generation });
     }
 
+    /// Rank the index against `query`. Results arrive through
+    /// [`Self::try_recv`].
     pub fn query(&self, query: &str) {
         let _ = self.commands.send(Command::Query(query.to_string()));
     }

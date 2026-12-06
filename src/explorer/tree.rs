@@ -60,6 +60,7 @@ impl Default for Filter {
 }
 
 impl Filter {
+    /// Whether `e` passes the filter.
     pub fn shows(&self, e: &Entry) -> bool {
         (self.show_hidden || !e.hidden) && !(self.hide_ignored && e.ignored)
     }
@@ -96,6 +97,7 @@ pub enum Note {
     Error(Arc<str>),
 }
 
+/// What a row shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Entry(Entry),
@@ -113,6 +115,7 @@ pub struct Row {
 }
 
 impl Row {
+    /// The file or folder of this row, if it is not a placeholder.
     pub fn entry(&self) -> Option<&Entry> {
         match &self.kind {
             RowKind::Entry(e) => Some(e),
@@ -133,6 +136,7 @@ pub enum Reveal {
     NotFound,
 }
 
+/// The tree model. See the module documentation.
 pub struct Tree {
     root: Arc<Path>,
     dirs: HashMap<PathBuf, Dir>,
@@ -161,6 +165,7 @@ fn starts_with_ignore_case(name: &str, prefix_lower: &str) -> bool {
 }
 
 impl Tree {
+    /// An unloaded tree rooted at `root`.
     pub fn new(root: PathBuf) -> Self {
         let mut dirs = HashMap::new();
         dirs.insert(root.clone(), Dir::unloaded());
@@ -179,10 +184,12 @@ impl Tree {
         }
     }
 
+    /// The filter in effect.
     pub fn filter(&self) -> Filter {
         self.filter
     }
 
+    /// Change which entries are shown.
     pub fn set_filter(&mut self, filter: Filter) {
         if self.filter != filter {
             self.filter = filter;
@@ -281,6 +288,8 @@ impl Tree {
 
     // ------------------------------------------------------------- folders
 
+    /// Whether `dir` is expanded (it may still be hidden inside a collapsed
+    /// ancestor).
     pub fn is_expanded(&self, dir: &Path) -> bool {
         self.expanded.contains(dir)
     }
@@ -290,6 +299,7 @@ impl Tree {
         self.expanded.iter().map(PathBuf::as_path)
     }
 
+    /// Load state of a tracked folder.
     pub fn dir_state(&self, dir: &Path) -> Option<&DirState> {
         self.dirs.get(dir).map(|d| &d.state)
     }
@@ -356,6 +366,7 @@ impl Tree {
         }
     }
 
+    /// Expand a collapsed folder, collapse an expanded one.
     pub fn toggle_expanded(&mut self, dir: &Path) {
         if self.is_expanded(dir) {
             self.collapse(dir);
@@ -575,14 +586,17 @@ impl Tree {
         self.entry(path).map(|e| e.path.clone()).unwrap_or_else(|| Arc::from(path))
     }
 
+    /// The row keyboard navigation starts from.
     pub fn cursor(&self) -> Option<&Path> {
         self.cursor.as_deref()
     }
 
+    /// Whether the row of `path` is selected.
     pub fn is_selected(&self, path: &Path) -> bool {
         self.selected.contains(path)
     }
 
+    /// Number of selected rows.
     pub fn selection_len(&self) -> usize {
         self.selected.len()
     }
@@ -637,11 +651,13 @@ impl Tree {
         self.anchor = self.rows[from].entry().map(|e| e.path.clone());
     }
 
+    /// Select every visible entry.
     pub fn select_all(&mut self) {
         self.refresh();
         self.selected = self.rows.iter().filter_map(Row::entry).map(|e| e.path.clone()).collect();
     }
 
+    /// Deselect everything and forget the cursor.
     pub fn clear_selection(&mut self) {
         self.selected.clear();
         self.cursor = None;

@@ -33,10 +33,13 @@ pub struct Debouncer<K> {
 }
 
 impl<K: Hash + Eq + Ord + Clone> Debouncer<K> {
+    /// Release a key after `quiet` without events, or `max_wait` after its
+    /// first event, whichever comes first.
     pub fn new(quiet: Duration, max_wait: Duration) -> Self {
         Debouncer { quiet, max_wait, pending: HashMap::new() }
     }
 
+    /// Record an event for `key` at `now`.
     pub fn push(&mut self, key: K, now: Instant) {
         self.pending.entry(key).and_modify(|(_, last)| *last = now).or_insert((now, now));
     }
@@ -65,6 +68,7 @@ impl<K: Hash + Eq + Ord + Clone> Debouncer<K> {
         self.pending.values().map(|(first, last)| self.due(*first, *last)).min()
     }
 
+    /// Forget everything that is pending.
     pub fn clear(&mut self) {
         self.pending.clear();
     }
@@ -81,10 +85,12 @@ pub struct RateLimiter {
 }
 
 impl RateLimiter {
+    /// Fire `settle` after a request, but at most once per `min_interval`.
     pub fn new(min_interval: Duration, settle: Duration) -> Self {
         RateLimiter { min_interval, settle, requested: None, last_fired: None }
     }
 
+    /// Ask for the action to happen.
     pub fn request(&mut self, now: Instant) {
         self.requested.get_or_insert(now);
     }
@@ -294,6 +300,7 @@ impl Releaser {
 }
 
 impl FsWatcher {
+    /// Start the watcher thread. Nothing is watched until [`Self::watch`].
     pub fn new(waker: Waker) -> Self {
         let (commands, command_rx) = unbounded();
         let inbox = Arc::new(Mutex::new(Inbox::default()));
@@ -314,6 +321,7 @@ impl FsWatcher {
         let _ = self.commands.send(Command::Watch { root: root.to_path_buf(), dirs, rewatch });
     }
 
+    /// A handle for file operations running on other threads.
     pub fn releaser(&self) -> Releaser {
         Releaser(self.commands.clone())
     }

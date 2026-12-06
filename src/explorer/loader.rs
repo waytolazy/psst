@@ -19,6 +19,7 @@ use std::sync::Arc;
 pub struct Waker(Arc<Mutex<Option<egui::Context>>>);
 
 impl Waker {
+    /// Remember the context to wake. Only the first call has an effect.
     pub fn set(&self, ctx: &egui::Context) {
         let mut slot = self.0.lock();
         if slot.is_none() {
@@ -26,6 +27,7 @@ impl Waker {
         }
     }
 
+    /// Ask for a repaint so the UI picks up new results.
     pub fn wake(&self) {
         // Clone out of the lock so no lock is held while calling into egui.
         let ctx = self.0.lock().clone();
@@ -62,6 +64,7 @@ pub struct Loader {
 const WORKERS: usize = 3;
 
 impl Loader {
+    /// Start the reader threads. They stop when the loader is dropped.
     pub fn new(waker: Waker) -> Self {
         let (requests, request_rx) = unbounded::<Request>();
         let (result_tx, results) = unbounded::<Listing>();
@@ -95,6 +98,7 @@ impl Loader {
         let _ = self.requests.send(Request { dir, workspace: workspace.to_path_buf(), generation });
     }
 
+    /// The next finished listing, if any.
     pub fn try_recv(&self) -> Option<Listing> {
         self.results.try_recv().ok()
     }

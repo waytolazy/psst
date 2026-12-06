@@ -7,6 +7,7 @@ use super::tree::file_name;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+/// What the inline editor is editing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditKind {
     Rename { path: PathBuf, original: String, is_dir: bool },
@@ -24,6 +25,7 @@ pub enum Commit {
     Run(Job),
 }
 
+/// The inline name editor shown in a tree row.
 #[derive(Clone, Debug)]
 pub struct InlineEdit {
     pub kind: EditKind,
@@ -46,6 +48,7 @@ pub fn stem_chars(name: &str, is_dir: bool) -> usize {
 }
 
 impl InlineEdit {
+    /// An editor for renaming `path`, starting with its current name.
     pub fn rename(path: &Path, is_dir: bool) -> Self {
         let original = file_name(path).into_owned();
         InlineEdit {
@@ -56,6 +59,7 @@ impl InlineEdit {
         }
     }
 
+    /// An empty editor for a new file or folder in `parent`.
     pub fn create(parent: &Path, is_dir: bool) -> Self {
         InlineEdit {
             kind: EditKind::Create { parent: parent.to_path_buf(), is_dir },
@@ -73,6 +77,7 @@ impl InlineEdit {
         }
     }
 
+    /// Whether the edited entry is (or will be) a folder.
     pub fn is_dir(&self) -> bool {
         match &self.kind {
             EditKind::Rename { is_dir, .. } | EditKind::Create { is_dir, .. } => *is_dir,

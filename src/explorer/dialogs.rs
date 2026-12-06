@@ -113,6 +113,7 @@ impl Dialog {
 }
 
 impl Explorer {
+    /// Show the pending confirmation, if any, as a modal.
     pub(super) fn dialog_ui(&mut self, ctx: &egui::Context, theme: &Theme, actions: &mut Vec<Action>) {
         let Some(dialog) = &self.dialog else { return };
         // A dialog about another workspace makes no sense any more.

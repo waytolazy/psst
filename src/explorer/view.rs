@@ -115,6 +115,7 @@ struct RowEnv {
 }
 
 impl Explorer {
+    /// Draw the whole explorer and collect what the user asked for.
     pub(super) fn draw(&mut self, ui: &mut Ui, theme: &Theme, actions: &mut Vec<Action>) {
         let panel = ui.max_rect().expand(8.0);
         let hovered = ui.rect_contains_pointer(panel);
