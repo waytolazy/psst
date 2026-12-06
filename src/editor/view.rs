@@ -2299,3 +2299,139 @@ mod tests {
         assert_eq!(h.buf().text(), "bc");
     }
 }
+
+#[cfg(test)]
+mod widget_tests {
+    //! Drive the real widget headlessly through egui frames.
+    use super::*;
+
+    struct Harness {
+        ctx: egui::Context,
+        ed: TextEditor,
+        settings: EditorSettings,
+        theme: Theme,
+        time: f64,
+    }
+
+    impl Harness {
+        fn new(text: &str, settings: EditorSettings) -> Self {
+            let ed = TextEditor::new(text.to_string(), Path::new("t.rs"), false, true);
+            let mut h = Harness { ctx: egui::Context::default(), ed, settings, theme: Theme::oled(), time: 0.0 };
+            h.frame(Vec::new());
+            h.frame(Vec::new());
+            h
+        }
+
+        fn frame(&mut self, events: Vec<Event>) {
+            self.time += 0.016;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let (ed, settings, theme) = (&mut self.ed, &self.settings, &self.theme);
+            let mut out = self.ctx.run_ui(input, |ui| {
+                let f = Frame { settings, app: theme, active: true, diagnostics: &[], lsp: false };
+                let rect = ui.max_rect();
+                ed.ui(ui, rect, &f);
+            });
+            out.textures_delta.clear();
+        }
+
+        fn key(&mut self, key: Key, modifiers: egui::Modifiers) {
+            self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+        }
+
+        fn text(&mut self, s: &str) {
+            self.frame(vec![Event::Text(s.into())]);
+        }
+    }
+
+    #[test]
+    fn typing_enter_and_undo() {
+        let mut h = Harness::new("fn x() {}", EditorSettings::default());
+        assert!(h.ed.has_focus);
+        h.key(Key::End, egui::Modifiers::NONE);
+        h.key(Key::ArrowLeft, egui::Modifiers::NONE);
+        h.key(Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(h.ed.doc.text(), "fn x() {\n    \n}");
+        h.text("a");
+        h.text("b");
+        assert_eq!(h.ed.doc.text(), "fn x() {\n    ab\n}");
+        h.key(Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(h.ed.doc.text(), "fn x() {\n    \n}");
+        h.key(Key::Z, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        assert_eq!(h.ed.doc.text(), "fn x() {\n    ab\n}");
+        h.key(Key::Slash, egui::Modifiers::COMMAND);
+        assert_eq!(h.ed.doc.text(), "fn x() {\n    // ab\n}");
+        h.key(Key::ArrowUp, egui::Modifiers::ALT);
+        assert_eq!(h.ed.doc.text(), "    // ab\nfn x() {\n}");
+    }
+
+    #[test]
+    fn vim_through_events() {
+        let s = EditorSettings { vim_mode: true, ..Default::default() };
+        let mut h = Harness::new("one two\nthree", s);
+        h.text("d");
+        h.text("w");
+        assert_eq!(h.ed.doc.text(), "two\nthree");
+        h.text("A");
+        h.text("!");
+        h.key(Key::Escape, egui::Modifiers::NONE);
+        assert_eq!(h.ed.doc.text(), "two!\nthree");
+        assert_eq!(h.ed.vim.mode(), Mode::Normal);
+        h.text(":");
+        h.text("w");
+        h.key(Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(h.ed.actions, vec![Action::Save]);
+    }
+
+    #[test]
+    fn find_selects_and_replaces() {
+        let mut h = Harness::new("aa bb aa", EditorSettings::default());
+        h.ed.open_find(true);
+        h.ed.find.query = "aa".into();
+        h.ed.find.replacement = "c".into();
+        h.frame(Vec::new());
+        h.frame(Vec::new());
+        assert_eq!(h.ed.find.matches.len(), 2);
+        assert_eq!(h.ed.doc.sel.range(), 0..2);
+        assert_eq!(h.ed.replace_all(1.0), 2);
+        assert_eq!(h.ed.doc.text(), "c bb c");
+    }
+
+    #[test]
+    fn large_file_frames_are_fast() {
+        frames_are_fast(false);
+    }
+
+    #[test]
+    fn large_file_frames_are_fast_wrapped() {
+        frames_are_fast(true);
+    }
+
+    fn frames_are_fast(word_wrap: bool) {
+        let text: String = (0..10_000).map(|i| format!("    let value_{i} = compute(\"{i}\", {i}) + other; // note {}\n", "w ".repeat(i % 80))).collect();
+        let mut h = Harness::new(&text, EditorSettings { word_wrap, ..Default::default() });
+        h.ed.goto(5000, 0);
+        h.frame(Vec::new());
+        // Let highlighting catch up (budgeted per frame).
+        for _ in 0..200 {
+            h.frame(Vec::new());
+        }
+        let start = std::time::Instant::now();
+        for i in 0..20 {
+            h.text(if i % 2 == 0 { "x" } else { "y" });
+        }
+        let per_frame = start.elapsed() / 20;
+        // Generous bound for unoptimized CI builds; typically a few ms.
+        assert!(per_frame < Duration::from_millis(60), "typing frame took {per_frame:?}");
+        let start = std::time::Instant::now();
+        for _ in 0..20 {
+            h.key(Key::PageDown, egui::Modifiers::NONE);
+        }
+        let per_frame = start.elapsed() / 20;
+        assert!(per_frame < Duration::from_millis(60), "scroll frame took {per_frame:?}");
+    }
+}
