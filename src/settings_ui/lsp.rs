@@ -221,11 +221,10 @@ fn server_card(
             ui.set_width(ui.available_width());
             let mut field = |ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str, mono: bool| {
                 ui.horizontal(|ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(LABEL_WIDTH, ui.spacing().interact_size.y),
-                        Layout::left_to_right(Align::Center),
-                        |ui| ui.label(RichText::new(label).color(t.text_dim.0)),
-                    );
+                    let size = egui::vec2(LABEL_WIDTH, ui.spacing().interact_size.y);
+                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, label, font, t.text_dim.0);
                     let mut edit = egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY);
                     if mono {
                         edit = edit.font(egui::TextStyle::Monospace);

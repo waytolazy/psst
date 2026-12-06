@@ -5020,6 +5020,7 @@ dependencies = [
  "serde",
  "serde_json",
  "similar",
+ "skrifa",
  "syntect",
  "sysinfo",
  "tempfile",

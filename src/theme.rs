@@ -553,13 +553,18 @@ impl Theme {
 
     /// Parse a theme file. Unlike plain deserialization (where every field is
     /// optional and falls back to OLED), this rejects files that are not
-    /// recognizably themes: `bg` and `text` must be present.
+    /// recognizably themes: `bg` and `text` must be present. A file without a
+    /// `name` yields an empty name for the caller to fill in.
     pub fn from_toml(src: &str) -> anyhow::Result<Theme> {
         let table: toml::Table = toml::from_str(src)?;
         for key in ["bg", "text"] {
             anyhow::ensure!(table.contains_key(key), "not a theme file: `{key}` is missing");
         }
-        let theme: Theme = table.try_into()?;
+        let named = table.contains_key("name");
+        let mut theme: Theme = table.try_into()?;
+        if !named {
+            theme.name.clear();
+        }
         Ok(theme.sanitized())
     }
 
@@ -825,6 +830,9 @@ mod tests {
         assert_eq!(t.bg, Hex::rgb(16, 16, 16));
         // Unspecified colors fall back to OLED.
         assert_eq!(t.border, Theme::oled().border);
+        // But an unnamed theme is not silently called "OLED".
+        let unnamed = Theme::from_toml("bg = \"#101010\"\ntext = \"#eeeeee\"\n").unwrap();
+        assert_eq!(unnamed.name, "");
     }
 
     #[test]

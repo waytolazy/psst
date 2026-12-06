@@ -56,7 +56,7 @@ impl SettingsChanged {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 enum Section {
     #[default]
     General,
@@ -185,6 +185,9 @@ pub struct SettingsWindow {
     name_buffer: String,
     focus_name: bool,
     confirm_delete: bool,
+    /// Where settings are saved. `None` is the default location; tests point
+    /// it elsewhere.
+    save_path: Option<std::path::PathBuf>,
 }
 
 impl SettingsWindow {
@@ -250,13 +253,16 @@ impl SettingsWindow {
         if let Some(since) = self.settings_dirty {
             if now || since.elapsed() >= SAVE_DELAY {
                 self.settings_dirty = None;
-                let saved = settings.save();
+                let saved = match &self.save_path {
+                    Some(path) => settings.save_to(path),
+                    None => settings.save(),
+                };
                 self.check("Could not save settings", saved);
             } else {
                 ctx.request_repaint_after(SAVE_DELAY.saturating_sub(since.elapsed()));
             }
         }
-        if let Some((_, since)) = &self.theme_dirty {
+        if let Some(since) = self.theme_dirty.as_ref().map(|(_, since)| *since) {
             if now || since.elapsed() >= SAVE_DELAY {
                 self.flush_theme(themes);
             } else {
@@ -290,6 +296,10 @@ impl SettingsWindow {
     fn finish_dialog(&mut self, settings: &mut Settings, themes: &mut ThemeStore) -> bool {
         let Some((purpose, outcome)) = self.dialog.as_ref().and_then(PendingDialog::poll) else { return false };
         self.dialog = None;
+        self.apply_dialog(purpose, outcome, settings, themes)
+    }
+
+    fn apply_dialog(&mut self, purpose: Purpose, outcome: Outcome, settings: &mut Settings, themes: &mut ThemeStore) -> bool {
         let path = match outcome {
             Outcome::Cancelled => return false,
             Outcome::Rejected(why) => {
@@ -335,13 +345,16 @@ impl SettingsWindow {
     /// to disk after a short delay.
     fn store_edit(&mut self, edited: Theme, settings: &mut Settings, themes: &mut ThemeStore) {
         let mut edited = edited.sanitized();
+        // Never lose the pending write of another theme.
+        if self.theme_dirty.as_ref().is_some_and(|(name, _)| *name != edited.name) {
+            self.flush_theme(themes);
+        }
         if themes.is_user(&edited.name) {
             if let Some(slot) = themes.user.iter_mut().find(|t| t.name == edited.name) {
                 *slot = edited.clone();
             }
             self.theme_dirty = Some((edited.name, Instant::now()));
         } else {
-            self.flush_theme(themes);
             edited.name = themes.fork_name(&edited.name);
             settings.theme.clone_from(&edited.name);
             let saved = themes.save_user(edited);
@@ -437,7 +450,12 @@ impl SettingsWindow {
             let selected = self.section == section;
             let color = if selected { t.text.0 } else { t.text_dim.0 };
             let label = RichText::new(format!("{}   {}", section.icon(), section.title())).color(color);
-            let button = egui::Button::selectable(selected, label).frame_when_inactive(false).min_size(vec2(ui.available_width(), 28.0));
+            let fill = if selected { t.surface_active.0 } else { egui::Color32::TRANSPARENT };
+            let button = egui::Button::new(label)
+                .fill(fill)
+                .stroke(Stroke::NONE)
+                .frame_when_inactive(selected)
+                .min_size(vec2(ui.available_width(), 28.0));
             if ui.add(button).clicked() && !selected {
                 self.section = section;
                 self.name_edit = None;

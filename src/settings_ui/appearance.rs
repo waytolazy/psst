@@ -5,7 +5,7 @@ use super::widgets::{self, color_edit, danger_button, deferred_slider, row, segm
 use super::{NameEdit, SettingsWindow, ThemeStore};
 use crate::settings::Settings;
 use crate::theme::{contrast_ratio, Hex, Theme, MAX_BACKGROUND_BLUR};
-use egui::{vec2, Color32, Key, RichText, Sense, Stroke, StrokeKind};
+use egui::{vec2, Key, RichText, Sense, Stroke, StrokeKind};
 use egui_phosphor::regular as icon;
 
 const ANSI_NAMES: [&str; 16] = [
@@ -73,10 +73,30 @@ pub(super) fn name_problem(name: &str, current: Option<&str>, themes: &ThemeStor
     }
 }
 
+const CARD_GAP: f32 = 8.0;
+const CARD_MIN_WIDTH: f32 = 148.0;
+
+/// How many theme cards fit in a row `available` points wide, and how wide
+/// each one is so that the row is filled exactly.
+pub(super) fn card_columns(available: f32) -> (usize, f32) {
+    if !available.is_finite() || available <= CARD_MIN_WIDTH {
+        return (1, CARD_MIN_WIDTH);
+    }
+    let columns = ((available + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)).floor().max(1.0);
+    let width = ((available - CARD_GAP * (columns - 1.0)) / columns).floor();
+    (columns as usize, width)
+}
+
 /// A clickable card previewing `theme` in its own colors.
-fn theme_card(ui: &mut egui::Ui, current: &Theme, theme: &Theme, selected: bool, custom: bool) -> egui::Response {
-    let size = vec2(150.0, 62.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+fn theme_card(
+    ui: &mut egui::Ui,
+    current: &Theme,
+    theme: &Theme,
+    width: f32,
+    selected: bool,
+    custom: bool,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 62.0), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, &theme.name));
     if !ui.is_rect_visible(rect) {
         return response;
@@ -93,9 +113,16 @@ fn theme_card(ui: &mut egui::Ui, current: &Theme, theme: &Theme, selected: bool,
     painter.rect(rect, 6.0, theme.bg.0, outline, StrokeKind::Inside);
 
     let pad = 10.0;
-    let name = crate::util::ellipsize_middle(&theme.name, 19);
-    let font = egui::FontId::proportional(12.5);
-    painter.text(rect.left_top() + vec2(pad, 9.0), egui::Align2::LEFT_TOP, name, font, theme.text.0);
+    // Leave room for the "custom" marker; long names are cut off with an ellipsis.
+    let name_width = rect.width() - 2.0 * pad - if custom { 16.0 } else { 0.0 };
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        theme.name.clone(),
+        egui::FontId::proportional(12.5),
+        theme.text.0,
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(name_width);
+    let name = painter.layout_job(job);
+    painter.galley(rect.left_top() + vec2(pad, 9.0), name, theme.text.0);
     if custom {
         painter.text(
             rect.right_top() + vec2(-pad, 10.0),
@@ -175,17 +202,23 @@ impl SettingsWindow {
 
     fn theme_picker(&mut self, ui: &mut egui::Ui, t: &Theme, settings: &mut Settings, themes: &mut ThemeStore) {
         let mut choose = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            let presets = Theme::presets();
-            let all = presets.iter().map(|p| (p, false)).chain(themes.user.iter().map(|u| (u, true)));
-            for (theme, custom) in all {
-                let selected = theme.name == t.name;
-                if theme_card(ui, t, theme, selected, custom).on_hover_text(&theme.name).clicked() && !selected {
-                    choose = Some(theme.name.clone());
+        let (columns, width) = card_columns(ui.available_width());
+        let presets = Theme::presets();
+        let all: Vec<(&Theme, bool)> =
+            presets.iter().map(|p| (p, false)).chain(themes.user.iter().map(|u| (u, true))).collect();
+        ui.spacing_mut().item_spacing.y = CARD_GAP;
+        for cards in all.chunks(columns) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = CARD_GAP;
+                for &(theme, custom) in cards {
+                    let selected = theme.name == t.name;
+                    let card = theme_card(ui, t, theme, width, selected, custom);
+                    if card.on_hover_text(&theme.name).clicked() && !selected {
+                        choose = Some(theme.name.clone());
+                    }
                 }
-            }
-        });
+            });
+        }
         if let Some(name) = choose {
             self.flush_theme(themes);
             self.name_edit = None;
@@ -238,11 +271,7 @@ impl SettingsWindow {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Delete “{}”? This cannot be undone.", t.name)).color(t.text.0));
                 if danger_button(ui, t, "Delete").clicked() {
-                    self.confirm_delete = false;
-                    self.theme_dirty = None;
-                    let deleted = themes.delete_user(&t.name);
-                    self.check("Could not delete the theme", deleted);
-                    settings.theme = Theme::default().name;
+                    self.delete_theme(&t.name, settings, themes);
                 }
                 if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.confirm_delete = false;
@@ -283,19 +312,50 @@ impl SettingsWindow {
         });
         if submit {
             let name = self.name_buffer.trim().to_string();
-            self.flush_theme(themes);
-            let done = match kind {
-                NameEdit::Rename => themes.rename_user(&t.name, &name).map(|_| ()),
-                NameEdit::SaveAs => themes.save_user(Theme { name: name.clone(), ..t.clone() }),
-            };
-            // Saving can fail on disk yet succeed in memory; follow the store.
-            self.check("Could not save the theme", done);
-            if themes.is_user(&name) {
-                settings.theme = name;
-            }
-            self.name_edit = None;
+            self.name_theme(kind, &t.name, &name, settings, themes);
         } else if cancel {
             self.name_edit = None;
+        }
+    }
+
+    /// Rename the user theme `current` to `name`, or save a copy of the theme
+    /// `current` as `name`, and make the result the active theme.
+    pub(super) fn name_theme(
+        &mut self,
+        kind: NameEdit,
+        current: &str,
+        name: &str,
+        settings: &mut Settings,
+        themes: &mut ThemeStore,
+    ) {
+        self.name_edit = None;
+        if let Some(problem) = name_problem(name, (kind == NameEdit::Rename).then_some(current), themes) {
+            self.fail(problem);
+            return;
+        }
+        let name = name.trim();
+        self.flush_theme(themes);
+        let done = match kind {
+            NameEdit::Rename => themes.rename_user(current, name).map(|_| ()),
+            NameEdit::SaveAs => themes.save_user(Theme { name: name.to_string(), ..themes.get(current) }),
+        };
+        // Writing can fail while the change still holds in memory: follow the store.
+        self.check("Could not save the theme", done);
+        if themes.is_user(name) {
+            settings.theme = name.to_string();
+        }
+    }
+
+    /// Delete the user theme `name`; the default theme becomes active.
+    pub(super) fn delete_theme(&mut self, name: &str, settings: &mut Settings, themes: &mut ThemeStore) {
+        self.confirm_delete = false;
+        if self.theme_dirty.as_ref().is_some_and(|(dirty, _)| dirty == name) {
+            self.theme_dirty = None;
+        }
+        let deleted = themes.delete_user(name);
+        self.check("Could not delete the theme", deleted);
+        if !themes.contains(&settings.theme) {
+            settings.theme = Theme::default().name;
         }
     }
 
@@ -362,10 +422,4 @@ impl SettingsWindow {
             });
         });
     }
-}
-
-/// Used by the picker's tests: every preset must be distinguishable at a glance.
-#[cfg(test)]
-pub(super) fn card_signature(theme: &Theme) -> [Color32; 4] {
-    [theme.bg.0, theme.text.0, theme.accent.0, theme.ansi[1].0]
 }

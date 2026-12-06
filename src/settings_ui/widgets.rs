@@ -6,7 +6,7 @@ use egui::{vec2, Align, Color32, Layout, Response, RichText, Sense, Stroke, Stro
 use std::ops::RangeInclusive;
 
 /// Vertical gap between rows.
-const ROW_GAP: f32 = 12.0;
+const ROW_GAP: f32 = 14.0;
 /// Share of the row given to the label and its description.
 const TEXT_SHARE: f32 = 0.58;
 
@@ -41,22 +41,32 @@ pub fn divider(ui: &mut Ui, t: &Theme) {
 }
 
 /// One setting: label and dimmed description on the left, the control(s) on
-/// the right. Controls are laid out right-to-left, so add the rightmost first.
+/// the right, centered on each other. Controls are laid out right-to-left, so
+/// add the rightmost first.
 pub fn row<R>(ui: &mut Ui, t: &Theme, label: &str, about: &str, add_control: impl FnOnce(&mut Ui) -> R) -> R {
-    let text_width = (ui.available_width() * TEXT_SHARE).floor().max(80.0);
-    let result = ui
-        .horizontal(|ui| {
-            ui.allocate_ui_with_layout(vec2(text_width, 0.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(text_width);
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(RichText::new(label).color(t.text.0)).wrap());
-                if !about.is_empty() {
-                    note(ui, t, about);
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), add_control).inner
-        })
-        .inner;
+    const LINE_GAP: f32 = 2.0;
+    let full_width = ui.available_width();
+    let text_width = (full_width * TEXT_SHARE).floor().max(80.0);
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    let small = egui::TextStyle::Small.resolve(ui.style());
+    // (A disabled `ui` fades whatever its painter draws.)
+    let label = ui.painter().layout(label.to_owned(), body, t.text.0, text_width);
+    let about = (!about.is_empty()).then(|| ui.painter().layout(about.to_owned(), small, t.text_dim.0, text_width));
+    let text_height = label.size().y + about.as_ref().map_or(0.0, |a| LINE_GAP + a.size().y);
+    let height = text_height.max(ui.spacing().interact_size.y);
+
+    let (rect, _) = ui.allocate_exact_size(vec2(full_width, height), Sense::hover());
+    let mut pos = egui::pos2(rect.left(), rect.center().y - text_height / 2.0);
+    let label_height = label.size().y;
+    ui.painter().galley(pos, label, t.text.0);
+    if let Some(about) = about {
+        pos.y += label_height + LINE_GAP;
+        ui.painter().galley(pos, about, t.text_dim.0);
+    }
+
+    let controls = egui::Rect::from_min_max(egui::pos2(rect.left() + text_width + 12.0, rect.top()), rect.max);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(controls).layout(Layout::right_to_left(Align::Center)));
+    let result = add_control(&mut child);
     ui.add_space(ROW_GAP);
     result
 }
@@ -167,7 +177,7 @@ pub fn color_edit(ui: &mut Ui, id: egui::Id, color: &mut Hex) -> bool {
     let field = egui::TextEdit::singleline(&mut text)
         .id(id)
         .font(egui::TextStyle::Monospace)
-        .desired_width(64.0)
+        .desired_width(70.0)
         .char_limit(9);
     let response = ui.add(field);
     if response.changed() {
