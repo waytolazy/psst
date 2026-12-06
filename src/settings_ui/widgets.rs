@@ -23,7 +23,7 @@ pub fn heading(ui: &mut Ui, t: &Theme, title: &str, about: &str) {
 /// Small caption introducing a group of rows.
 pub fn group(ui: &mut Ui, t: &Theme, title: &str) {
     ui.add_space(6.0);
-    ui.label(RichText::new(title.to_uppercase()).small().color(t.text_faint.0));
+    ui.label(RichText::new(title.to_uppercase()).small().color(t.text_dim.0));
     ui.add_space(6.0);
 }
 

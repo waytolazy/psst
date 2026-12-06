@@ -416,7 +416,7 @@ impl SettingsWindow {
                     .exact_size(184.0)
                     .resizable(false)
                     .frame(bare.inner_margin(egui::Margin::symmetric(8, 10)))
-                    .show(ui, |ui| self.nav(ui, &t));
+                    .show(ui, |ui| self.nav(ui, &t, settings));
                 egui::CentralPanel::no_frame().frame(bare.fill(t.bg.0)).show(ui, |ui| {
                     egui::ScrollArea::vertical().id_salt(self.section).auto_shrink([false, false]).show(ui, |ui| {
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
@@ -444,7 +444,7 @@ impl SettingsWindow {
         theme_edited
     }
 
-    fn nav(&mut self, ui: &mut egui::Ui, t: &Theme) {
+    fn nav(&mut self, ui: &mut egui::Ui, t: &Theme, settings: &mut Settings) {
         ui.spacing_mut().item_spacing.y = 2.0;
         for section in Section::ALL {
             let selected = self.section == section;
@@ -457,9 +457,11 @@ impl SettingsWindow {
                 .frame_when_inactive(selected)
                 .min_size(vec2(ui.available_width(), 28.0));
             if ui.add(button).clicked() && !selected {
-                self.section = section;
+                // Leaving a section finishes whatever was being typed there.
+                self.lsp.commit(settings);
                 self.name_edit = None;
                 self.confirm_delete = false;
+                self.section = section;
             }
         }
     }

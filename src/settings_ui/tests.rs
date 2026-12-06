@@ -501,6 +501,24 @@ fn theme_cards_fill_the_row() {
 }
 
 #[test]
+fn escape_cancels_a_delete_confirmation_before_it_closes_the_window() {
+    let mut f = Fixture::new();
+    f.themes.save_user(Theme { name: "Mine".into(), ..Theme::oled() }).unwrap();
+    f.settings.theme = "Mine".into();
+    f.window.open = true;
+    f.window.section = Section::Appearance;
+    f.frame();
+    f.window.confirm_delete = true;
+    f.frame();
+    f.frame_with(egui::vec2(1280.0, 800.0), vec![key(Key::Escape)]);
+    assert!(!f.window.confirm_delete);
+    assert!(f.window.open, "the first Esc only answers the question");
+    assert!(f.themes.is_user("Mine"));
+    f.frame_with(egui::vec2(1280.0, 800.0), vec![key(Key::Escape)]);
+    assert!(!f.window.open);
+}
+
+#[test]
 fn lsp_drafts_are_committed_when_the_window_closes() {
     let mut f = Fixture::new();
     f.window.open = true;

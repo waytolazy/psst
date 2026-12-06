@@ -157,16 +157,20 @@ fn theme_card(
 /// A two-column grid of labelled color editors. Returns `true` on change.
 fn color_grid(ui: &mut egui::Ui, t: &Theme, salt: &str, colors: &mut [(&'static str, &mut Hex)]) -> bool {
     let mut changed = false;
-    egui::Grid::new(salt).num_columns(2).spacing([28.0, 8.0]).min_col_width(230.0).show(ui, |ui| {
-        for (i, (label, color)) in colors.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                changed |= color_edit(ui, ui.make_persistent_id((salt, i)), color);
-                ui.label(RichText::new(*label).color(t.text.0));
-            });
-            if i % 2 == 1 {
-                ui.end_row();
+    ui.push_id(salt, |ui| {
+        egui::Grid::new("colors").num_columns(2).spacing([28.0, 8.0]).min_col_width(230.0).show(ui, |ui| {
+            for (i, (label, color)) in colors.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        changed |= color_edit(ui, ui.make_persistent_id("hex"), color);
+                        ui.label(RichText::new(*label).color(t.text.0));
+                    });
+                });
+                if i % 2 == 1 {
+                    ui.end_row();
+                }
             }
-        }
+        });
     });
     changed
 }
@@ -192,7 +196,9 @@ impl SettingsWindow {
         if settings.theme != t.name && themes.contains(&settings.theme) {
             return false;
         }
-        self.theme_editor(ui, t, &mut edited);
+        // A fixed id scope: the open color picker must keep its identity no
+        // matter what is shown above the editor.
+        ui.push_id("theme-editor", |ui| self.theme_editor(ui, t, &mut edited));
         if edited == *t {
             return false;
         }
@@ -212,8 +218,7 @@ impl SettingsWindow {
                 ui.spacing_mut().item_spacing.x = CARD_GAP;
                 for &(theme, custom) in cards {
                     let selected = theme.name == t.name;
-                    let card = theme_card(ui, t, theme, width, selected, custom);
-                    if card.on_hover_text(&theme.name).clicked() && !selected {
+                    if theme_card(ui, t, theme, width, selected, custom).clicked() && !selected {
                         choose = Some(theme.name.clone());
                     }
                 }
@@ -236,7 +241,11 @@ impl SettingsWindow {
             let kind = if is_user { "Your theme" } else { "Built-in" };
             ui.label(RichText::new(kind).small().color(t.text_faint.0));
         });
-        if !is_user {
+        // Always one line, so the editor below does not jump when a preset is
+        // forked in the middle of dragging a color.
+        if is_user {
+            widgets::note(ui, t, "Changes apply immediately and are saved automatically.");
+        } else {
             let fork = themes.fork_name(&t.name);
             widgets::note(ui, t, &format!("Built-in themes stay as they are: changing anything below creates “{fork}”."));
         }
@@ -273,7 +282,9 @@ impl SettingsWindow {
                 if danger_button(ui, t, "Delete").clicked() {
                     self.delete_theme(&t.name, settings, themes);
                 }
-                if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                // Esc answers the question; it must not close the window too.
+                let escape = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+                if ui.button("Cancel").clicked() || escape {
                     self.confirm_delete = false;
                 }
             });
@@ -297,9 +308,15 @@ impl SettingsWindow {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(if kind == NameEdit::Rename { "New name" } else { "Name of the copy" }).color(t.text_dim.0));
-            let field = ui.add(egui::TextEdit::singleline(&mut self.name_buffer).desired_width(220.0).char_limit(80));
+            let id = ui.make_persistent_id("theme-name");
+            let output = egui::TextEdit::singleline(&mut self.name_buffer).id(id).desired_width(220.0).char_limit(80).show(ui);
+            let field = output.response.response;
             if std::mem::take(&mut self.focus_name) {
+                // Start with the suggestion selected so typing replaces it.
                 field.request_focus();
+                let mut state = output.state;
+                state.cursor.set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.name_buffer)));
+                state.store(ui.ctx(), id);
             }
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             let escape = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape));

@@ -651,11 +651,13 @@ impl Theme {
         v.window_corner_radius = 8.into();
         v.menu_corner_radius = 6.into();
 
-        // Both slots get the same visuals so the OS light/dark setting can
-        // never swap the app's colors behind the user's back.
+        // Both of egui's style slots get the same visuals and the "dark" slot
+        // stays the active one even for light themes. egui keeps a whole
+        // `Style` per slot, and the app's fonts and spacing are installed into
+        // the active one: switching slots would silently drop them.
         ctx.set_visuals_of(egui::Theme::Dark, v.clone());
         ctx.set_visuals_of(egui::Theme::Light, v);
-        ctx.set_theme(if self.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        ctx.set_theme(egui::ThemePreference::Dark);
     }
 }
 
@@ -866,6 +868,17 @@ mod tests {
     #[test]
     fn light_theme_applies_light_visuals() {
         let ctx = egui::Context::default();
+        // Text styles installed by the app (see `fonts::install`) must survive
+        // switching between dark and light themes.
+        let small = egui::FontId::proportional(11.0);
+        ctx.global_style_mut(|style| {
+            style.text_styles.insert(egui::TextStyle::Small, small.clone());
+        });
+        for theme in [Theme::paper(), Theme::oled(), Theme::paper()] {
+            theme.apply(&ctx);
+            assert_eq!(ctx.global_style().text_styles[&egui::TextStyle::Small], small, "{}", theme.name);
+            assert_eq!(ctx.global_style().visuals.dark_mode, theme.dark);
+        }
         Theme::paper().apply(&ctx);
         assert!(!ctx.global_style().visuals.dark_mode);
         assert_eq!(ctx.global_style().visuals.panel_fill, Theme::paper().panel.0);
