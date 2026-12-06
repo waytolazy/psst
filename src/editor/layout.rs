@@ -53,7 +53,7 @@ impl DisplayLine {
                 break;
             }
             if d < ds + extra + 1 {
-                return if d - ds > (extra + 1) / 2 { t + 1 } else { t };
+                return if d - ds > extra.div_ceil(2) { t + 1 } else { t };
             }
             shift += extra;
         }

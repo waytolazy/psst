@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(f.next_from(5), Some(0));
         assert_eq!(f.prev_from(0), Some(2));
         assert_eq!(f.prev_from(3), Some(1));
-        assert_eq!(f.matches_in(1..3), &[2..3]);
+        assert_eq!(f.matches_in(1..3).to_vec(), vec![Range { start: 2, end: 3 }]);
         assert_eq!(f.matches_in(0..5).len(), 3);
         f.query = "(".into();
         f.opts.regex = true;

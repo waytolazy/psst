@@ -566,8 +566,7 @@ impl EditorPane {
         match &mut self.content {
             Content::Text(tf) => {
                 let ed = &mut tf.ed;
-                if ed.vim_mode_label().is_some() || ctx.settings.editor.vim_mode {
-                    let (label, extra) = ed.vim_status();
+                if let Some((label, extra)) = ed.vim_status() {
                     child.label(RichText::new(label).size(11.5).strong().color(t.text.0));
                     if !extra.is_empty() {
                         child.label(RichText::new(extra).size(11.5).monospace().color(t.text.0));
@@ -701,13 +700,6 @@ impl EditorPane {
                 c.request_repaint_after(due - Instant::now());
             }
         }
-    }
-}
-
-impl TextEditor {
-    /// Vim mode label when vim is on.
-    fn vim_mode_label(&self) -> Option<&'static str> {
-        None.or(Some(self.vim.mode().label())).filter(|_| false)
     }
 }
 

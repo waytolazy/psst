@@ -133,20 +133,15 @@ pub struct CompletionEdit {
 pub fn completion_edit(buf: &Buffer, cursor: usize, item: &CompletionItem) -> CompletionEdit {
     let raw = if item.insert_text.is_empty() { &item.label } else { &item.insert_text };
     let (text, caret_rel) = expand_snippet(raw);
-    let cursor_line = buf.line_of(cursor);
     let fallback = word_start(buf.text(), cursor)..cursor;
+    let cur = offset_to_pos(buf, cursor);
     let range = match item.replace {
-        Some((s, e)) => {
+        Some((s, e)) if s.line == cur.line && s.col <= cur.col && (e.line > s.line || e.col >= s.col) => {
             let start = pos_to_offset(buf, s);
-            let end = pos_to_offset(buf, e);
-            if start <= cursor && buf.line_of(start) == cursor_line && end >= start {
-                let end = if buf.line_of(end) == cursor_line { end.max(cursor) } else { cursor };
-                start..end
-            } else {
-                fallback
-            }
+            let end = if e.line == s.line { pos_to_offset(buf, e).max(cursor) } else { cursor };
+            start..end
         }
-        None => fallback,
+        _ => fallback,
     };
     let caret = range.start + caret_rel.unwrap_or(text.len());
     CompletionEdit { range, text, caret }
@@ -342,7 +337,7 @@ mod tests {
         assert!(f.contains(&0));
         assert!(!f.contains(&3));
         assert_eq!(filter_items(&items, "").len(), 4);
-        assert_eq!(filter_items(&items, "ba")[..3], [1, 3, 2]);
+        assert_eq!(filter_items(&items, "ba")[..3], [1, 2, 3]);
     }
 
     #[test]

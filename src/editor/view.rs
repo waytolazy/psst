@@ -14,7 +14,7 @@ use super::lsp_ui;
 use super::ops::{self, EditPlan, Indent};
 use super::themes::{self, EditorColors, SyntaxTheme};
 use super::vim::{Mode, Vim, VimHost, VimKey, VimRequest};
-use crate::lsp::{CompletionItem, Diagnostic, Pos, Severity, TextEdit as LspEdit};
+use crate::lsp::{CompletionItem, Diagnostic, Severity, TextEdit as LspEdit};
 use crate::settings::EditorSettings;
 use crate::theme::Theme;
 use egui::epaint::text::FontsView;
@@ -317,6 +317,29 @@ impl TextEditor {
         self.find.focus_query = true;
         self.find_jump = true;
         self.goto = None;
+    }
+
+    /// Vim mode label plus the command line / pending keys / message, when
+    /// vim mode is on.
+    pub fn vim_status(&self) -> Option<(&'static str, String)> {
+        if !self.vim_on {
+            return None;
+        }
+        let extra = self
+            .vim
+            .cmdline()
+            .or_else(|| Some(self.vim.pending_keys()).filter(|s| !s.is_empty()))
+            .or_else(|| self.vim.message.clone())
+            .unwrap_or_default();
+        Some((self.vim.mode().label(), extra))
+    }
+
+    /// The pane is not drawn this frame: drop transient popups.
+    pub fn on_hidden(&mut self) {
+        self.completion.close();
+        self.hover = Hover::default();
+        self.drag = None;
+        self.has_focus = false;
     }
 
     pub fn open_goto(&mut self) {
@@ -807,10 +830,9 @@ impl TextEditor {
 
     fn focus(&mut self, ui: &egui::Ui, id: egui::Id, resp: &egui::Response, active: bool) {
         let focused = ui.memory(|m| m.focused());
-        if active && (resp.clicked() || resp.drag_started() || focused.is_none()) && self.goto.is_none() && !self.find.focus_query {
-            if focused.is_none() || resp.clicked() || resp.drag_started() {
-                ui.memory_mut(|m| m.request_focus(id));
-            }
+        let clicked = resp.clicked() || resp.drag_started();
+        if active && (clicked || (focused.is_none() && self.goto.is_none() && !self.find.focus_query)) {
+            ui.memory_mut(|m| m.request_focus(id));
         }
         if !active && focused == Some(id) {
             ui.memory_mut(|m| m.surrender_focus(id));
@@ -900,15 +922,12 @@ impl TextEditor {
             requests.extend(r.requests);
         }
         for r in requests {
-            self.actions.push(match r {
-                VimRequest::Save => Action::Save,
-                VimRequest::Close => Action::Close,
-                VimRequest::SaveClose => {
-                    self.actions.push(Action::Save);
-                    Action::Close
-                }
-                VimRequest::ForceClose => Action::ForceClose,
-            });
+            match r {
+                VimRequest::Save => self.actions.push(Action::Save),
+                VimRequest::Close => self.actions.push(Action::Close),
+                VimRequest::SaveClose => self.actions.extend([Action::Save, Action::Close]),
+                VimRequest::ForceClose => self.actions.push(Action::ForceClose),
+            }
         }
         if handled {
             self.completion.close();
@@ -1140,11 +1159,7 @@ impl TextEditor {
             Key::F3 => self.find_step(ui, !shift),
             Key::F8 => self.jump_diagnostic(f.diagnostics, !shift),
             Key::F12 => self.actions.push(Action::Definition(sel.head)),
-            Key::Space if m.ctrl => {
-                if f.lsp {
-                    self.request_completion(true);
-                }
-            }
+            Key::Space if m.ctrl && f.lsp => self.request_completion(true),
             _ => {}
         }
     }
@@ -1625,7 +1640,6 @@ impl TextEditor {
                     break;
                 }
                 let y = self.text_rect.top() + grow as f32 * self.row_h - self.scroll.y;
-                let row_rect = Rect::from_min_size(Pos2::new(self.text_rect.left(), y), Vec2::new(self.text_rect.width(), self.row_h));
                 let (vis, galley) = self.row_galley(ui, line, rr);
                 let dr = vis.row_range(rr);
                 let b_start = buf_ls + vis.disp.to_buffer(dr.start);

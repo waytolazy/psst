@@ -1285,10 +1285,7 @@ impl Vim {
                 let fwd = fwd != reverse;
                 let mut p = from;
                 for _ in 0..n {
-                    match self.search(text, &pat, p, fwd) {
-                        Some(t) => p = t,
-                        None => return None,
-                    }
+                    p = self.search(text, &pat, p, fwd)?;
                 }
                 (p, Kind::Exclusive)
             }

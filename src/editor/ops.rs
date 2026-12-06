@@ -632,7 +632,7 @@ mod tests {
         assert!(backspace(&b, Selection::caret(0), SP4).is_none());
         let (s, _) = run("a\nb", Selection::caret(2), |b, s| backspace(b, s, SP4));
         assert_eq!(s, "ab");
-        let (s, _) = run("éa", Selection::caret(0), |b, s| delete_forward(b, s));
+        let (s, _) = run("éa", Selection::caret(0), delete_forward);
         assert_eq!(s, "a");
         let (s, _) = run("foo bar", Selection::caret(7), |b, s| delete_to(b, s, word_left(b.text(), 7)));
         assert_eq!(s, "foo ");
