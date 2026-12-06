@@ -2,7 +2,7 @@
 //! the virtualized diff renderer shared with the history view.
 
 use super::cli::{discover, join_repo_path, repo_relative, Discovery, Git, GitError, RepoInfo};
-use super::diff::{parse_diff, read_capped, untracked_diff, FileDiff, LineKind};
+use super::diff::{display_width, parse_diff, read_capped, untracked_diff, FileDiff, LineKind};
 use super::log::DIFF_OPTS;
 use super::ops;
 use super::patch::{apply_hunk, HunkAction};
@@ -40,6 +40,7 @@ pub struct DiffLayout {
 }
 
 impl DiffLayout {
+    /// Build the row list (O(lines); run it off the UI thread for big diffs).
     pub fn new(diff: &FileDiff) -> Self {
         let mut rows = Vec::new();
         let mut max_chars = 0;
@@ -52,9 +53,9 @@ impl DiffLayout {
             max_chars = max_chars.max(h.header().chars().count());
             for (li, l) in h.lines.iter().enumerate() {
                 rows.push(Row::Line(hi, li));
-                // Approximation (tabs count as up to 4); display() caps it.
-                let n = l.raw.len().min(super::diff::MAX_DISPLAY_CHARS * 4);
-                max_chars = max_chars.max(n + if l.no_newline { 4 } else { 0 });
+                let n = display_width(&l.raw);
+                // Room for the "⊘ no newline" marker.
+                max_chars = max_chars.max(n + if l.no_newline { 14 } else { 0 });
                 max_no = max_no.max(l.old_no.unwrap_or(0)).max(l.new_no.unwrap_or(0));
             }
         }
@@ -229,7 +230,7 @@ pub fn show_diff(
 /// What the background loader found.
 #[derive(Debug)]
 enum Loaded {
-    Diff { diff: FileDiff, untracked: bool },
+    Diff { diff: FileDiff, layout: DiffLayout, untracked: bool },
     Empty,
 }
 
@@ -243,6 +244,8 @@ enum LoadError {
 struct LoadResult {
     repo: RepoInfo,
     rel: String,
+    /// The working-tree file exists (checked off the UI thread).
+    exists: bool,
     fingerprint: u64,
     loaded: Loaded,
 }
@@ -270,12 +273,16 @@ pub struct GitDiffView {
     staged: bool,
     repo: Option<RepoInfo>,
     rel: Option<String>,
+    file_exists: bool,
     state: ViewState,
     fingerprint: Option<u64>,
     load: Option<Task<Result<LoadResult, LoadError>>>,
     last_load: Option<Instant>,
-    /// An action changed things: discard in-flight results and reload.
+    /// A reload was requested while one was in flight: its result is stale.
     dirty: bool,
+    /// An operation changed the file and the diff hasn't been reloaded yet:
+    /// hunk indices may be wrong, so actions are disabled.
+    stale: bool,
     op: Option<Task<Result<(), GitError>>>,
     confirm: Option<Op>,
     egui: Option<egui::Context>,
@@ -292,11 +299,13 @@ impl GitDiffView {
             staged,
             repo: None,
             rel: None,
+            file_exists: false,
             state: ViewState::Loading,
             fingerprint: None,
             load: None,
             last_load: None,
             dirty: false,
+            stale: false,
             op: None,
             confirm: None,
             egui: None,
@@ -327,6 +336,7 @@ impl GitDiffView {
             self.start_load();
             return;
         }
+        self.stale = false;
         match result {
             None => self.state = ViewState::Error("Loading the diff failed unexpectedly".into()),
             Some(Err(LoadError::NotRepo)) => self.state = ViewState::Error("Not a git repository".into()),
@@ -340,16 +350,14 @@ impl GitDiffView {
             Some(Ok(r)) => {
                 self.repo = Some(r.repo);
                 self.rel = Some(r.rel);
+                self.file_exists = r.exists;
                 if self.fingerprint == Some(r.fingerprint) && !matches!(self.state, ViewState::Loading | ViewState::Error(_)) {
                     return; // unchanged: keep layout and scroll state
                 }
                 self.fingerprint = Some(r.fingerprint);
                 self.state = match r.loaded {
                     Loaded::Empty => ViewState::Empty,
-                    Loaded::Diff { diff, untracked } => {
-                        let layout = DiffLayout::new(&diff);
-                        ViewState::Ready { diff, layout, untracked }
-                    }
+                    Loaded::Diff { diff, layout, untracked } => ViewState::Ready { diff, layout, untracked },
                 };
             }
         }
@@ -367,11 +375,12 @@ impl GitDiffView {
             ctx.send(AppCommand::error(e.to_string()));
         }
         ctx.send(AppCommand::RefreshGit);
+        self.stale = true;
         self.start_load();
     }
 
     fn busy(&self) -> bool {
-        self.op.is_some() || self.dirty
+        self.op.is_some() || self.stale
     }
 
     fn run_op(&mut self, op: Op) {
@@ -463,8 +472,7 @@ impl GitDiffView {
                         op = Some(Op::StageFile);
                     }
                 }
-                let exists = self.path.is_file();
-                if small_button(ui, t, "Open File", exists).clicked() {
+                if small_button(ui, t, "Open File", self.file_exists).clicked() {
                     ctx.send(AppCommand::OpenFile(self.path.clone()));
                 }
             });
@@ -522,6 +530,8 @@ fn load(root: &Path, path: &Path, staged: bool, repo: Option<RepoInfo>) -> Resul
         },
     };
     let rel = repo_relative(&repo.toplevel, path).ok_or(LoadError::Outside)?;
+    let abs = join_repo_path(&repo.toplevel, &rel);
+    let exists = abs.is_file();
     let git = Git::new(&repo.toplevel);
     let mut args: Vec<&str> = vec!["diff"];
     if staged {
@@ -533,30 +543,32 @@ fn load(root: &Path, path: &Path, staged: bool, repo: Option<RepoInfo>) -> Resul
     if out.len() > MAX_DIFF_BYTES {
         return Err(LoadError::Git(GitError::Failed("This diff is too large to display".into())));
     }
-    if out.is_empty() && !staged {
+    if out.is_empty() && !staged && exists {
         let others = git
             .run(["ls-files", "--others", "--exclude-standard", "-z", "--", rel.as_str()])
             .map_err(LoadError::Git)?;
         if !others.is_empty() {
-            let abs = join_repo_path(&repo.toplevel, &rel);
-            if abs.is_file() {
-                let (data, truncated) = read_capped(&abs).map_err(|e| LoadError::Git(GitError::Io(e.to_string())))?;
-                let diff = untracked_diff(&rel, &data, truncated);
-                return Ok(LoadResult {
-                    fingerprint: fingerprint(&data, true),
-                    repo,
-                    rel,
-                    loaded: Loaded::Diff { diff, untracked: true },
-                });
-            }
+            let (data, truncated) = read_capped(&abs).map_err(|e| LoadError::Git(GitError::Io(e.to_string())))?;
+            let diff = untracked_diff(&rel, &data, truncated);
+            let layout = DiffLayout::new(&diff);
+            return Ok(LoadResult {
+                fingerprint: fingerprint(&data, true),
+                repo,
+                rel,
+                exists,
+                loaded: Loaded::Diff { diff, layout, untracked: true },
+            });
         }
     }
     let fp = fingerprint(&out, false);
     let loaded = match parse_diff(&out).into_iter().next() {
-        Some(diff) => Loaded::Diff { diff, untracked: false },
+        Some(diff) => {
+            let layout = DiffLayout::new(&diff);
+            Loaded::Diff { diff, layout, untracked: false }
+        }
         None => Loaded::Empty,
     };
-    Ok(LoadResult { repo, rel, fingerprint: fp, loaded })
+    Ok(LoadResult { repo, rel, exists, fingerprint: fp, loaded })
 }
 
 impl PaneView for GitDiffView {
@@ -688,7 +700,7 @@ mod tests {
         write(root, "a.txt", "1\nchanged\n");
         let r1 = load(root, &root.join("a.txt"), false, Some(r.repo.clone())).unwrap();
         match &r1.loaded {
-            Loaded::Diff { diff, untracked } => {
+            Loaded::Diff { diff, untracked, .. } => {
                 assert!(!untracked);
                 assert_eq!(diff.stats(), (1, 1));
             }
@@ -703,7 +715,7 @@ mod tests {
         write(root, "sub/new file.txt", "x\ny");
         let r = load(&root.join("sub"), &root.join("sub/new file.txt"), false, None).unwrap();
         match &r.loaded {
-            Loaded::Diff { diff, untracked } => {
+            Loaded::Diff { diff, untracked, .. } => {
                 assert!(untracked);
                 assert_eq!(diff.stats(), (2, 0));
                 assert_eq!(r.rel, "sub/new file.txt");

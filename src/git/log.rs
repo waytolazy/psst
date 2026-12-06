@@ -162,9 +162,20 @@ pub enum LogEvent {
     Error(String),
 }
 
-/// Streams `git log` from one long-lived process. In paced mode the reader
-/// stops after each batch until [`LogStream::request_more`] is called, so
-/// only what's needed gets parsed; git simply blocks on the full pipe.
+/// What a [`LogStream`] delivers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StreamMode {
+    /// Batches of `chunk` commits; after each batch the reader pauses until
+    /// [`LogStream::request_more`] is called.
+    Paged { chunk: usize },
+    /// Scan the whole history, delivering only commits matching `query`
+    /// (lower-cased, see [`Commit::matches`]); stops after `max_hits`.
+    Search { query: String, max_hits: usize },
+}
+
+/// Streams `git log` from one long-lived process. In paged mode only what's
+/// needed gets parsed (git simply blocks on the full pipe); in search mode
+/// filtering happens on the reader thread so memory stays bounded.
 /// Dropping the stream kills the process.
 pub struct LogStream {
     rx: Receiver<LogEvent>,
@@ -180,14 +191,13 @@ struct ChildSlot {
 
 impl LogStream {
     /// Start `git log --topo-order` over [`history_revs`] in `dir`.
-    /// `extra` args go before the revisions.
-    pub fn start(dir: PathBuf, extra: Vec<String>, chunk: usize, paced: bool, repaint: Option<egui::Context>) -> Self {
+    pub fn start(dir: PathBuf, mode: StreamMode, repaint: Option<egui::Context>) -> Self {
         let (tx, rx) = crossbeam_channel::unbounded();
         let (more, more_rx) = crossbeam_channel::unbounded();
         let child: Arc<Mutex<ChildSlot>> = Arc::default();
         let slot = child.clone();
         let spawned = std::thread::Builder::new().name("git-log".into()).spawn(move || {
-            let result = stream_log(&dir, &extra, chunk.max(1), paced, &slot, &tx, &more_rx, &repaint);
+            let result = stream_log(&dir, &mode, &slot, &tx, &more_rx, &repaint);
             if let Err(e) = result {
                 let _ = tx.send(LogEvent::Error(e));
             }
@@ -234,12 +244,9 @@ fn kill_slot(slot: &Mutex<ChildSlot>) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stream_log(
     dir: &std::path::Path,
-    extra: &[String],
-    chunk: usize,
-    paced: bool,
+    mode: &StreamMode,
     slot: &Mutex<ChildSlot>,
     tx: &Sender<LogEvent>,
     more_rx: &Receiver<()>,
@@ -250,9 +257,12 @@ fn stream_log(
         .iter()
         .map(|s| s.to_string())
         .collect();
-    args.extend(extra.iter().cloned());
     args.extend(history_revs(&git));
     args.push("--".into());
+    let (chunk, paced, query, max_hits) = match mode {
+        StreamMode::Paged { chunk } => ((*chunk).max(1), true, None, usize::MAX),
+        StreamMode::Search { query, max_hits } => (200, false, Some(query.as_str()), *max_hits),
+    };
 
     let mut child = git.spawn(&args).map_err(|e| e.to_string())?;
     let stdout = child.stdout.take();
@@ -278,6 +288,7 @@ fn stream_log(
     let mut parser = LogParser::default();
     let mut batch = Vec::with_capacity(chunk);
     let mut field = Vec::new();
+    let mut hits = 0usize;
     let send = |ev: LogEvent| -> bool {
         let ok = tx.send(ev).is_ok();
         if let Some(ctx) = repaint {
@@ -295,7 +306,14 @@ fn stream_log(
             field.pop();
         }
         if let Some(c) = parser.push_field(&field) {
+            if query.is_some_and(|q| !c.matches(q)) {
+                continue;
+            }
             batch.push(c);
+            hits += 1;
+            if hits >= max_hits {
+                break;
+            }
             if batch.len() >= chunk {
                 if !send(LogEvent::Batch(std::mem::take(&mut batch))) {
                     return Ok(());
@@ -307,6 +325,12 @@ fn stream_log(
         }
     }
     if !batch.is_empty() && !send(LogEvent::Batch(batch)) {
+        return Ok(());
+    }
+    if hits >= max_hits {
+        // Enough results: stop git and report completion.
+        kill_slot(slot);
+        send(LogEvent::Done);
         return Ok(());
     }
     // Take the child out so `Drop` never waits on this lock while we reap.
@@ -577,7 +601,7 @@ bbb\0\0Bob\0bob@x\x001600000000\0\0Root \xc3\xa9\0";
         let root = dir.path();
         // Empty repo: no commits, no error.
         let g = init_repo(root);
-        let s = LogStream::start(root.to_path_buf(), vec![], 3, true, None);
+        let s = LogStream::start(root.to_path_buf(), StreamMode::Paged { chunk: 3 }, None);
         assert_eq!(drain(&s, true), (vec![], None));
 
         for i in 0..7 {
@@ -585,7 +609,7 @@ bbb\0\0Bob\0bob@x\x001600000000\0\0Root \xc3\xa9\0";
             commit_all(&g, &format!("commit {i}"));
         }
         g.run(["tag", "v1"]).unwrap();
-        let s = LogStream::start(root.to_path_buf(), vec![], 3, true, None);
+        let s = LogStream::start(root.to_path_buf(), StreamMode::Paged { chunk: 3 }, None);
         let (commits, err) = drain(&s, true);
         assert_eq!(err, None);
         assert_eq!(commits.len(), 7);
@@ -609,8 +633,21 @@ bbb\0\0Bob\0bob@x\x001600000000\0\0Root \xc3\xa9\0";
         let fd = super::super::diff::parse_diff(&commit_file_diff(&g, &d, &d.files[0]).unwrap());
         assert!(fd[0].new_file);
 
+        // Search mode: only matches, capped.
+        let s = LogStream::start(
+            root.to_path_buf(),
+            StreamMode::Search { query: normalize_query("COMMIT"), max_hits: 4 },
+            None,
+        );
+        let (hits, err) = drain(&s, false);
+        assert_eq!((hits.len(), err), (4, None));
+        let s = LogStream::start(root.to_path_buf(), StreamMode::Search { query: "commit 3".into(), max_hits: 100 }, None);
+        let (hits, _) = drain(&s, false);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].subject, "commit 3");
+
         // Dropping a paced stream mid-way kills git promptly.
-        let s = LogStream::start(root.to_path_buf(), vec![], 1, true, None);
+        let s = LogStream::start(root.to_path_buf(), StreamMode::Paged { chunk: 1 }, None);
         std::thread::sleep(Duration::from_millis(100));
         drop(s);
     }

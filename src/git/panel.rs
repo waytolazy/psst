@@ -36,6 +36,27 @@ pub struct Snapshot {
     pub state: RepoState,
     /// Distinct changed paths (badge count).
     pub changed: usize,
+    /// Entries per section, indexed like [`Section::ALL`].
+    counts: [usize; 4],
+    /// Prepared message of an in-progress merge/cherry-pick/revert.
+    pub merge_msg: Option<String>,
+}
+
+impl Snapshot {
+    fn new(info: RepoInfo, status: Status, state: RepoState) -> Self {
+        let changed = status.changed_paths();
+        let counts = Section::ALL.map(|s| status.count(s));
+        let merge_msg = match state {
+            RepoState::Merging | RepoState::CherryPicking | RepoState::Reverting => read_merge_msg(&info.git_dir),
+            _ => None,
+        };
+        Snapshot { info, status, state, changed, counts, merge_msg }
+    }
+
+    /// Number of entries in a section.
+    pub fn count(&self, s: Section) -> usize {
+        Section::ALL.iter().position(|x| *x == s).map_or(0, |i| self.counts[i])
+    }
 }
 
 /// State shared with the refresh worker.
@@ -49,13 +70,38 @@ struct Shared {
     repaint: Option<egui::Context>,
 }
 
-/// Clears `running` even if the worker panics, so refreshes never stall.
-struct RunningGuard(Arc<Mutex<Shared>>);
+/// Clears `running` if the worker panics, so refreshes never stall. (On a
+/// normal exit the worker clears it itself, under the same lock where it
+/// sees there's nothing left to do, so no request can slip in between.)
+struct PanicGuard(Arc<Mutex<Shared>>);
 
-impl Drop for RunningGuard {
+impl Drop for PanicGuard {
     fn drop(&mut self) {
-        self.0.lock().running = false;
+        if std::thread::panicking() {
+            self.0.lock().running = false;
+        }
     }
+}
+
+/// `.git/MERGE_MSG` without git's `#` comment lines (bounded read).
+fn read_merge_msg(git_dir: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    std::fs::File::open(git_dir.join("MERGE_MSG")).ok()?.take(64 * 1024).read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    let msg = strip_comments(&text);
+    (!msg.is_empty()).then_some(msg)
+}
+
+/// Drop `#` comment lines and surrounding blank space, normalize CRLF.
+pub fn strip_comments(text: &str) -> String {
+    text.lines()
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
 }
 
 /// Compute the view for `root` (blocking).
@@ -69,25 +115,25 @@ fn compute_view(root: &Path) -> RepoView {
             Err(e) => RepoView::Error(e.to_string()),
             Ok((_, status)) => {
                 let state = detect_state(&info.git_dir);
-                let changed = status.changed_paths();
-                RepoView::Repo(Box::new(Snapshot { info, status, state, changed }))
+                RepoView::Repo(Box::new(Snapshot::new(info, status, state)))
             }
         },
     }
 }
 
 fn refresh_worker(shared: Arc<Mutex<Shared>>) {
-    let _guard = RunningGuard(shared.clone());
+    let _guard = PanicGuard(shared.clone());
     loop {
         let root = {
             let mut s = shared.lock();
-            if !s.requested {
-                return;
-            }
+            let root = s.root.clone().filter(|_| s.requested);
             s.requested = false;
-            match s.root.clone() {
+            match root {
                 Some(r) => r,
-                None => return,
+                None => {
+                    s.running = false;
+                    return;
+                }
             }
         };
         let view = compute_view(&root);
@@ -203,7 +249,7 @@ enum PanelOp {
     Discard(Vec<FileChange>),
     Commit { message: String, mode: CommitMode },
     Fetch,
-    Pull,
+    Pull(BranchInfo),
     Push(BranchInfo),
     Init(PathBuf),
 }
@@ -216,7 +262,7 @@ impl PanelOp {
             PanelOp::Discard(_) => "Discarding…",
             PanelOp::Commit { .. } => "Committing…",
             PanelOp::Fetch => "Fetching…",
-            PanelOp::Pull => "Pulling…",
+            PanelOp::Pull(_) => "Pulling…",
             PanelOp::Push(_) => "Pushing…",
             PanelOp::Init(_) => "Initializing…",
         }
@@ -243,7 +289,12 @@ fn run_panel_op(toplevel: Option<PathBuf>, op: PanelOp) -> OpOutcome {
                 Ok(None)
             }
             PanelOp::Fetch => ops::fetch(&need()?).map(|_| Some("Fetched".into())),
-            PanelOp::Pull => ops::pull(&need()?).map(|_| Some("Pulled".into())),
+            PanelOp::Pull(b) => {
+                if b.head.is_some() && b.upstream.is_none() {
+                    return Err(GitError::Failed("This branch has no upstream yet. Push it first to publish it.".into()));
+                }
+                ops::pull(&need()?).map(|_| Some("Pulled".into()))
+            }
             PanelOp::Push(b) => ops::push(&need()?, &b).map(|to| Some(format!("Pushed to {to}"))),
             PanelOp::Init(dir) => ops::init(&dir).map(|_| Some("Initialized empty repository".into())),
         }
@@ -281,6 +332,10 @@ pub struct GitPanel {
     op: Option<(PanelOp, Task<OpOutcome>)>,
     amend_message: Option<Task<String>>,
     confirm: Option<Confirm>,
+    /// Notifications from finished operations, sent on the next `ui`.
+    notices: Vec<AppCommand>,
+    /// The merge message we last pre-filled (so clearing it sticks).
+    prefilled: Option<String>,
     egui: Option<egui::Context>,
 }
 
@@ -304,6 +359,8 @@ impl Default for GitPanel {
             op: None,
             amend_message: None,
             confirm: None,
+            notices: Vec::new(),
+            prefilled: None,
             egui: None,
         }
     }
@@ -318,6 +375,12 @@ impl GitPanel {
     /// Coalesced: at most one refresh runs; requests during a run cause
     /// exactly one more run afterwards.
     pub fn refresh(&mut self, root: &Path) {
+        // Operations finish even while the panel is hidden.
+        self.poll_tasks(root);
+        self.request_status(root);
+    }
+
+    fn request_status(&mut self, root: &Path) {
         let mut s = self.shared.lock();
         if s.root.as_deref() != Some(root) {
             s.root = Some(root.to_path_buf());
@@ -389,7 +452,7 @@ impl GitPanel {
         self.op = Some((op, task));
     }
 
-    fn poll_tasks(&mut self, ctx: &mut Ctx) {
+    fn poll_tasks(&mut self, root: &Path) {
         if let Some((_, task)) = &self.op {
             let outcome = match task.poll() {
                 Poll::Pending => None,
@@ -399,16 +462,16 @@ impl GitPanel {
             if let Some(o) = outcome {
                 self.op = None;
                 match o.result {
-                    Ok(Some(msg)) => ctx.send(AppCommand::Notify { text: msg, kind: NotifyKind::Success }),
+                    Ok(Some(msg)) => self.notices.push(AppCommand::Notify { text: msg, kind: NotifyKind::Success }),
                     Ok(None) => {}
-                    Err(e) => ctx.send(AppCommand::error(e.to_string())),
+                    Err(e) => self.notices.push(AppCommand::error(e.to_string())),
                 }
                 if o.committed {
                     self.message.clear();
                     self.amend = false;
                 }
                 // Diff panes watch on their own; this refreshes us right away.
-                self.refresh(ctx.root);
+                self.request_status(root);
             }
         }
         if let Some(task) = &self.amend_message {
@@ -435,7 +498,10 @@ impl GitPanel {
             self.refresh(ctx.root);
         }
         self.sync();
-        self.poll_tasks(ctx);
+        self.poll_tasks(ctx.root);
+        for n in self.notices.drain(..) {
+            ctx.send(n);
+        }
 
         let theme = ctx.theme;
         let mut actions: Vec<UiAction> = Vec::new();
@@ -477,6 +543,12 @@ impl GitPanel {
                 });
             }
             RepoView::Repo(snap) => {
+                if let Some(m) = &snap.merge_msg {
+                    if self.message.is_empty() && self.prefilled.as_ref() != Some(m) {
+                        self.message = m.clone();
+                        self.prefilled = Some(m.clone());
+                    }
+                }
                 self.branch_line(ui, theme, snap, &mut actions);
                 ui.add_space(6.0);
                 self.commit_box(ui, theme, snap, &mut actions);
@@ -550,17 +622,25 @@ impl GitPanel {
                     (None, Some(oid)) => format!("Detached HEAD at {oid}"),
                     _ => String::new(),
                 };
-                ui.label(RichText::new(label).color(theme.text.0)).on_hover_text(tip);
                 let ab = ahead_behind_label(b.ahead_behind);
+                let gone = b.upstream.is_some() && b.ahead_behind.is_none();
+                let extra = if !ab.is_empty() {
+                    ui.painter().layout_no_wrap(ab.clone(), FontId::proportional(11.5), theme.text_dim.0).size().x + 6.0
+                } else if gone {
+                    36.0
+                } else {
+                    0.0
+                };
+                let label_w = (ui.available_width() - extra).max(24.0);
+                ui.allocate_ui_with_layout(Vec2::new(label_w, 20.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(label).color(theme.text.0)).truncate()).on_hover_text(tip);
+                });
                 if !ab.is_empty() {
-                    let tip = format!("{} vs {}", ab, b.upstream.as_deref().unwrap_or("upstream"));
+                    let tip = format!("Ahead/behind {}", b.upstream.as_deref().unwrap_or("upstream"));
                     ui.label(RichText::new(ab).size(11.5).color(theme.text_dim.0)).on_hover_text(tip);
-                } else if b.upstream.is_some() && b.ahead_behind.is_none() {
+                } else if gone {
                     ui.label(RichText::new("gone").size(11.0).color(theme.warning.0))
                         .on_hover_text("The upstream branch no longer exists");
-                }
-                if let Some(state) = snap.state.label() {
-                    pill(ui, theme, &state);
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -578,22 +658,27 @@ impl GitPanel {
                     None => "Pull (fast-forward only)".to_string(),
                 };
                 if icon_button(ui, theme, icon::ARROW_DOWN, &pull_tip, !busy).clicked() {
-                    actions.push(UiAction::Op(PanelOp::Pull));
+                    actions.push(UiAction::Op(PanelOp::Pull(b.clone())));
                 }
                 if icon_button(ui, theme, icon::ARROWS_DOWN_UP, "Fetch from all remotes", !busy).clicked() {
                     actions.push(UiAction::Op(PanelOp::Fetch));
                 }
             });
         });
+        if let Some(state) = snap.state.label() {
+            ui.horizontal(|ui| {
+                ui.add_space(2.0);
+                pill(ui, theme, &state);
+            });
+        }
     }
 
     fn commit_box(&mut self, ui: &mut egui::Ui, theme: &Theme, snap: &Snapshot, actions: &mut Vec<UiAction>) {
-        let st = &snap.status;
         let (staged, changes, untracked, conflicts) = (
-            st.count(Section::Staged),
-            st.count(Section::Changes),
-            st.count(Section::Untracked),
-            st.count(Section::Conflicts),
+            snap.count(Section::Staged),
+            snap.count(Section::Changes),
+            snap.count(Section::Untracked),
+            snap.count(Section::Conflicts),
         );
         let busy = self.op.is_some();
         let id = Id::unique("terax-git-commit-message");
@@ -650,13 +735,12 @@ impl GitPanel {
         if self.op.is_some() {
             return;
         }
-        let st = &snap.status;
         let plan = commit_plan(
             &self.message,
-            st.count(Section::Staged),
-            st.count(Section::Changes),
-            st.count(Section::Untracked),
-            st.count(Section::Conflicts),
+            snap.count(Section::Staged),
+            snap.count(Section::Changes),
+            snap.count(Section::Untracked),
+            snap.count(Section::Conflicts),
             self.amend,
         );
         if let CommitPlan::Ready(mode) = plan {
@@ -739,8 +823,9 @@ impl GitPanel {
         if !hovered {
             return;
         }
-        let files: Vec<FileChange> = snap.status.section(section).cloned().collect();
-        let n = files.len();
+        // Only collect the entries when a button is actually clicked.
+        let files = || snap.status.section(section).cloned().collect::<Vec<FileChange>>();
+        let n = count;
         let br = Rect::from_min_max(Pos2::new(rect.right() - 4.0 - n_actions * 20.0, rect.top()), Pos2::new(rect.right() - 4.0, rect.bottom()));
         let mut child = ui.new_child(UiBuilder::new().max_rect(br).id_salt(("git-section-actions", section as u8)).layout(Layout::right_to_left(Align::Center)));
         child.spacing_mut().item_spacing.x = 0.0;
@@ -748,13 +833,13 @@ impl GitPanel {
         match section {
             Section::Staged => {
                 if icon_button(&mut child, theme, icon::MINUS, "Unstage All", !busy).clicked() {
-                    actions.push(UiAction::Op(PanelOp::Unstage(ops::paths_of(&files))));
+                    actions.push(UiAction::Op(PanelOp::Unstage(ops::paths_of(&files()))));
                 }
             }
             Section::Changes | Section::Untracked => {
                 let tip = if section == Section::Changes { "Stage All Changes" } else { "Stage All Untracked" };
                 if icon_button(&mut child, theme, icon::PLUS, tip, !busy).clicked() {
-                    actions.push(UiAction::Op(PanelOp::Stage(ops::paths_of(&files))));
+                    actions.push(UiAction::Op(PanelOp::Stage(ops::paths_of(&files()))));
                 }
                 let (tip, title, body) = if section == Section::Changes {
                     (
@@ -770,7 +855,7 @@ impl GitPanel {
                     )
                 };
                 if icon_button(&mut child, theme, icon::ARROW_COUNTER_CLOCKWISE, tip, !busy).clicked() {
-                    actions.push(UiAction::Confirm(Confirm { title, body, op: PanelOp::Discard(files) }));
+                    actions.push(UiAction::Confirm(Confirm { title, body, op: PanelOp::Discard(files()) }));
                 }
             }
             Section::Conflicts => {}
@@ -790,6 +875,8 @@ impl GitPanel {
         actions: &mut Vec<UiAction>,
     ) {
         let abs = join_repo_path(&info.toplevel, &f.path);
+        // Deleted files can't be opened (no filesystem calls while drawing).
+        let exists = f.letter != 'D';
         let id = ui.scope_id().with(("git-file", index));
         let resp = ui.interact(rect, id, Sense::click());
         let hovered = ui.rect_contains_pointer(rect);
@@ -833,7 +920,7 @@ impl GitPanel {
                     }
                 }
             }
-            if icon_button(&mut child, theme, icon::ARROW_SQUARE_OUT, "Open File", abs.is_file()).clicked() {
+            if icon_button(&mut child, theme, icon::ARROW_SQUARE_OUT, "Open File", exists).clicked() {
                 actions.push(UiAction::Cmd(AppCommand::OpenFile(abs.clone())));
             }
         }
@@ -853,7 +940,7 @@ impl GitPanel {
         }
 
         let resp = resp.on_hover_text(format!("{} · {}", f.path, f.describe()));
-        if resp.double_clicked() && abs.is_file() {
+        if resp.double_clicked() && exists {
             actions.push(UiAction::Cmd(AppCommand::OpenFile(abs.clone())));
         } else if resp.clicked() {
             let cmd = if f.section == Section::Conflicts {
@@ -865,7 +952,7 @@ impl GitPanel {
         }
         resp.context_menu(|ui| {
             ui.set_min_width(170.0);
-            if ui.add_enabled(abs.is_file(), egui::Button::new("Open File")).clicked() {
+            if ui.add_enabled(exists, egui::Button::new("Open File")).clicked() {
                 actions.push(UiAction::Cmd(AppCommand::OpenFile(abs.clone())));
                 ui.close();
             }
@@ -983,6 +1070,13 @@ mod tests {
         assert_eq!(row_label(&f("src/new.rs", Some("src/old.rs"))), format!("old.rs {ARROW} new.rs"));
         assert_eq!(row_label(&f("b/new.rs", Some("a/old.rs"))), format!("a/old.rs {ARROW} new.rs"));
         assert_eq!(row_label(&f("x.rs", None)), "x.rs");
+    }
+
+    #[test]
+    fn merge_message_comments() {
+        assert_eq!(strip_comments("Merge branch 'x'\r\n\n# Conflicts:\n#\tc.txt\n"), "Merge branch 'x'");
+        assert_eq!(strip_comments("# only comments\n"), "");
+        assert_eq!(strip_comments("a\n\nb # not a comment\n"), "a\n\nb # not a comment");
     }
 
     #[test]

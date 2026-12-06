@@ -7,7 +7,7 @@ use super::diff_view::{show_diff, DiffLayout, DiffOptions};
 use super::graph::{Graph, GraphRow};
 use super::log::{
     commit_file_diff, load_details, normalize_query, now_secs, relative_time, ChangedFile, Commit, CommitDetails,
-    LogEvent, LogStream, RefKind, RefLabel,
+    LogEvent, LogStream, RefKind, RefLabel, StreamMode,
 };
 use super::remote::web_repo;
 use super::status::short_hash;
@@ -80,8 +80,7 @@ enum Status {
 
 /// Server-side search over the whole history.
 struct Search {
-    query: String,
-    /// `None` once finished or stopped (dropping it stops git).
+    /// `None` once finished (dropping it stops git).
     stream: Option<LogStream>,
     hits: Vec<Commit>,
     done: bool,
@@ -148,7 +147,7 @@ pub struct GitHistoryView {
     details_task: Option<Task<Result<CommitDetails, GitError>>>,
     selected_file: Option<usize>,
     file_diff: Option<FileDiffState>,
-    file_task: Option<Task<Result<FileDiff, GitError>>>,
+    file_task: Option<Task<Result<(FileDiff, DiffLayout), GitError>>>,
     remote_task: Option<Task<Result<String, GitError>>>,
     split: f32,
     egui: Option<egui::Context>,
@@ -231,7 +230,7 @@ impl GitHistoryView {
     /// batch arrives so reloads don't flash.
     fn reload(&mut self, head: Option<String>) {
         let Some(repo) = &self.repo else { return };
-        self.stream = Some(LogStream::start(repo.toplevel.clone(), Vec::new(), CHUNK, true, self.egui.clone()));
+        self.stream = Some(LogStream::start(repo.toplevel.clone(), StreamMode::Paged { chunk: CHUNK }, self.egui.clone()));
         self.next_head = head;
         self.reset_pending = true;
         self.waiting = true;
@@ -317,8 +316,9 @@ impl GitHistoryView {
             if Instant::now() >= due {
                 self.search_due = None;
                 if let Some(repo) = &self.repo {
-                    let stream = LogStream::start(repo.toplevel.clone(), Vec::new(), 2000, false, self.egui.clone());
-                    self.search = Some(Search { query: self.query.clone(), stream: Some(stream), hits: Vec::new(), done: false });
+                    let mode = StreamMode::Search { query: self.query.clone(), max_hits: MAX_SEARCH_HITS };
+                    let stream = LogStream::start(repo.toplevel.clone(), mode, self.egui.clone());
+                    self.search = Some(Search { stream: Some(stream), hits: Vec::new(), done: false });
                 }
             } else if let Some(ctx) = &self.egui {
                 ctx.request_repaint_after(due.saturating_duration_since(Instant::now()));
@@ -327,15 +327,7 @@ impl GitHistoryView {
         let Some(s) = &mut self.search else { return };
         while let Some(ev) = s.stream.as_ref().and_then(LogStream::try_recv) {
             match ev {
-                LogEvent::Batch(b) => {
-                    let query = &s.query;
-                    let room = MAX_SEARCH_HITS.saturating_sub(s.hits.len());
-                    s.hits.extend(b.into_iter().filter(|c| c.matches(query)).take(room));
-                    if s.hits.len() >= MAX_SEARCH_HITS {
-                        s.done = true;
-                        s.stream = None;
-                    }
-                }
+                LogEvent::Batch(b) => s.hits.extend(b),
                 LogEvent::Done | LogEvent::Error(_) => {
                     s.done = true;
                     s.stream = None;
@@ -375,7 +367,8 @@ impl GitHistoryView {
     }
 
     fn select(&mut self, hash: String) {
-        if self.selected.as_deref() == Some(hash.as_str()) {
+        let failed = matches!(self.details, Some(DetailsState::Error(_)));
+        if self.selected.as_deref() == Some(hash.as_str()) && !failed {
             return;
         }
         self.selected = Some(hash.clone());
@@ -399,7 +392,9 @@ impl GitHistoryView {
             let mut files = parse_diff(&out);
             // With renames git may list the old path separately; prefer ours.
             let pos = files.iter().position(|f| f.path() == file.path).unwrap_or(0);
-            Ok(if files.is_empty() { FileDiff::default() } else { files.swap_remove(pos) })
+            let diff = if files.is_empty() { FileDiff::default() } else { files.swap_remove(pos) };
+            let layout = DiffLayout::new(&diff);
+            Ok((diff, layout))
         }));
     }
 
@@ -426,10 +421,7 @@ impl GitHistoryView {
                 Poll::Ready(r) => {
                     self.file_task = None;
                     self.file_diff = Some(match r {
-                        Ok(d) => {
-                            let layout = DiffLayout::new(&d);
-                            FileDiffState::Ready(Box::new(d), layout)
-                        }
+                        Ok((d, layout)) => FileDiffState::Ready(Box::new(d), layout),
                         Err(e) => FileDiffState::Error(e.to_string()),
                     });
                 }
@@ -599,8 +591,9 @@ impl GitHistoryView {
             widgets::empty_state(ui, theme, "", msg);
             return 0;
         }
-        let sel_index = self.selected.as_ref().and_then(|h| {
-            (0..total).find(|&i| self.source_commit(src, i).is_some_and(|(c, _)| &c.hash == h))
+        let sel_index = self.selected.as_ref().and_then(|h| match src {
+            Source::All => self.by_hash.get(h).copied(),
+            _ => (0..total).find(|&i| self.source_commit(src, i).is_some_and(|(c, _)| &c.hash == h)),
         });
         // Keyboard navigation.
         if active && !ui.ctx().egui_wants_keyboard_input() {
@@ -694,16 +687,14 @@ impl GitHistoryView {
         last_visible
     }
 
-    /// Ask the stream for the next page when needed.
+    /// Ask the stream for the next page when the end of the (unfiltered)
+    /// list comes into view. While filtering, the server-side search covers
+    /// commits that aren't loaded yet.
     fn maybe_load_more(&mut self, last_visible: usize) {
-        if self.complete || self.waiting {
+        if self.complete || self.waiting || !self.query.is_empty() {
             return;
         }
-        // Unfiltered: when the end comes into view. Filtering client-side:
-        // keep loading so matches keep appearing (the server-side search
-        // covers the full history in parallel).
-        let near_end = last_visible + PREFETCH_ROWS >= self.commits.len();
-        if near_end || !self.query.is_empty() {
+        if last_visible + PREFETCH_ROWS >= self.commits.len() {
             if let Some(s) = &self.stream {
                 s.request_more();
                 self.waiting = true;
@@ -869,6 +860,13 @@ impl PaneView for GitHistoryView {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut Ctx, active: bool) -> bool {
         if self.egui.is_none() {
             self.egui = Some(ui.ctx().clone());
+        }
+        if self.root != ctx.root {
+            // The workspace root changed: show that repository's history.
+            let (egui, split) = (self.egui.take(), self.split);
+            *self = GitHistoryView::new(ctx.root);
+            self.egui = egui;
+            self.split = split;
         }
         self.poll_probe();
         self.poll_stream();

@@ -67,6 +67,19 @@ pub fn display_text(raw: &[u8]) -> String {
     out
 }
 
+/// Width in columns of [`display_text`]'s output, without building it.
+pub fn display_width(raw: &[u8]) -> usize {
+    let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+    let mut col = 0usize;
+    for ch in String::from_utf8_lossy(raw).chars() {
+        if col >= MAX_DISPLAY_CHARS {
+            return col + 1;
+        }
+        col += if ch == '\t' { 4 - col % 4 } else { 1 };
+    }
+    col
+}
+
 /// A hunk: header ranges plus body.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hunk {
@@ -672,6 +685,9 @@ diff --git a/ünï code.txt b/ünï code.txt\n--- a/ünï code.txt\t\n+++ b/ün�
 
     #[test]
     fn display_expands_tabs_and_caps() {
+        for raw in [&b"\tx"[..], b"ab\tx", b"caf\xc3\xa9\r", b"", b"\xff"] {
+            assert_eq!(display_width(raw), display_text(raw).chars().count());
+        }
         assert_eq!(display_text(b"\tx"), "    x");
         assert_eq!(display_text(b"ab\tx"), "ab  x");
         assert_eq!(display_text(b"a\x1bb"), "a\u{FFFD}b");

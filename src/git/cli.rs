@@ -170,6 +170,7 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        self.check_dir()?;
         let mut cmd = self.command(args);
         cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
@@ -207,9 +208,22 @@ impl Git {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        self.check_dir()?;
         let mut cmd = self.command(args);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         cmd.spawn().map_err(spawn_error)
+    }
+}
+
+impl Git {
+    /// A missing working directory also makes spawning fail with `NotFound`;
+    /// report it as such rather than as "git is not installed".
+    fn check_dir(&self) -> Result<(), GitError> {
+        if self.dir.is_dir() {
+            Ok(())
+        } else {
+            Err(GitError::Failed(format!("Folder not found: {}", self.dir.display())))
+        }
     }
 }
 
@@ -324,10 +338,18 @@ pub fn concise_error(stderr: &[u8], stdout: &[u8], code: Option<i32>) -> String 
         .filter(|l| l.starts_with("fatal:") || l.starts_with("error:"))
         .map(|l| strip(l))
         .collect();
+    // Otherwise the first line that isn't transfer progress tends to be the
+    // explanation ("There is no tracking information…").
+    let is_progress = |l: &&str| {
+        l.contains('%')
+            || ["From ", "To ", "remote: Counting", "remote: Compressing", "remote: Total", "remote: Enumerating"]
+                .iter()
+                .any(|p| l.starts_with(p))
+    };
     let mut msg = if !important.is_empty() {
         important.join(" · ")
-    } else if let Some(last) = lines.last() {
-        strip(last)
+    } else if let Some(first) = lines.iter().find(|l| !is_progress(l)).or(lines.last()) {
+        strip(first)
     } else {
         // Some commands (e.g. `commit` with nothing to commit) explain on stdout.
         // The summary is the last line, e.g. "nothing added to commit but
@@ -528,6 +550,9 @@ mod tests {
         );
         assert_eq!(concise_error(b"", b"", Some(3)), "git exited with code 3");
         assert_eq!(concise_error(b"Counting\rremote: oops\n", b"", Some(1)), "Remote: oops");
+        let e = b"There is no tracking information for the current branch.\nPlease specify which branch.\n\n    git pull <remote> <branch>\n";
+        assert_eq!(concise_error(e, b"", Some(1)), "There is no tracking information for the current branch.");
+        assert_eq!(concise_error(b"From x\nremote: Total 3\nweird\n", b"", Some(1)), "Weird");
         let long = format!("fatal: {}", "é".repeat(1000));
         assert_eq!(concise_error(long.as_bytes(), b"", None).chars().count(), 300);
     }
@@ -590,6 +615,8 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&out).trim(), "ce013625030ba8dba906f756967f9e9ca394464a");
         let err = g.run(["rev-parse", "--verify", "nope"]).unwrap_err();
         assert!(matches!(err, GitError::Failed(_)));
+        let gone = Git::new(dir.path().join("gone")).run(["status"]).unwrap_err();
+        assert!(matches!(gone, GitError::Failed(ref m) if m.starts_with("Folder not found")), "{gone:?}");
     }
 
     #[cfg(unix)]
