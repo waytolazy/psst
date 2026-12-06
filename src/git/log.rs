@@ -79,6 +79,7 @@ pub struct Commit {
 }
 
 impl Commit {
+    /// Build a commit (precomputes the filter haystack).
     pub fn new(hash: &str, parents: &[&str], author: &str, email: &str, time: i64, refs: Vec<RefLabel>, subject: &str) -> Self {
         let haystack = format!("{subject}\n{author}\n{email}\n{hash}").to_lowercase();
         Commit {
@@ -99,6 +100,7 @@ impl Commit {
         query_lower.is_empty() || self.haystack.contains(query_lower)
     }
 
+    /// More than one parent.
     pub fn is_merge(&self) -> bool {
         self.parents.len() > 1
     }

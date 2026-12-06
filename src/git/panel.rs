@@ -367,6 +367,7 @@ impl Default for GitPanel {
 }
 
 impl GitPanel {
+    /// An idle panel; call [`GitPanel::refresh`] to load a repository.
     pub fn new() -> Self {
         Self::default()
     }
@@ -488,6 +489,7 @@ impl GitPanel {
         }
     }
 
+    /// Draw the panel inside the sidebar `ui`.
     pub fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut Ctx) {
         if self.egui.is_none() {
             self.egui = Some(ui.ctx().clone());

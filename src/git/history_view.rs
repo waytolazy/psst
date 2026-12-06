@@ -154,6 +154,7 @@ pub struct GitHistoryView {
 }
 
 impl GitHistoryView {
+    /// History of the repository containing `root` (loaded in the background).
     pub fn new(root: &Path) -> Self {
         GitHistoryView {
             root: root.to_path_buf(),
@@ -288,6 +289,8 @@ impl GitHistoryView {
                         self.reset_list();
                         self.status = Status::Error(e);
                     }
+                    // Let the next probe retry.
+                    self.signature = None;
                     self.complete = true;
                     self.waiting = false;
                     self.stream = None;

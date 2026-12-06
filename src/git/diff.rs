@@ -35,6 +35,12 @@ impl DiffLine {
     pub fn display(&self) -> String {
         display_text(&self.raw)
     }
+
+    /// The line's text (lossy UTF-8, trailing `\r` removed, tabs kept).
+    pub fn text(&self) -> String {
+        let raw = self.raw.strip_suffix(b"\r").unwrap_or(&self.raw);
+        String::from_utf8_lossy(raw).into_owned()
+    }
 }
 
 /// See [`DiffLine::display`].
@@ -105,6 +111,21 @@ impl Hunk {
             s.push_str(&self.section);
         }
         s
+    }
+
+    /// The hunk as unified-diff text (for copying; lossy UTF-8, no CRs).
+    pub fn to_text(&self) -> String {
+        let mut out = self.header();
+        for l in &self.lines {
+            out.push('\n');
+            out.push(match l.kind {
+                LineKind::Context => ' ',
+                LineKind::Add => '+',
+                LineKind::Del => '-',
+            });
+            out.push_str(&l.text());
+        }
+        out
     }
 
     /// Whether the hunk has any unchanged (context) lines.
@@ -587,6 +608,7 @@ diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n";
         assert_eq!(h.lines.len(), 3);
         assert_eq!(h.lines[0].raw, b"a\r");
         assert_eq!(h.lines[0].display(), "a");
+        assert_eq!(h.to_text(), "@@ -1,2 +1,2 @@\n a\n-b\n+c");
         assert!(!h.lines[0].no_newline);
         assert!(h.lines[1].no_newline && h.lines[1].kind == LineKind::Del);
         assert!(h.lines[2].no_newline && h.lines[2].kind == LineKind::Add);

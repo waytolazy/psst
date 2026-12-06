@@ -10,7 +10,7 @@ use super::task::{Poll, Task};
 use super::widgets::{self, confirm_modal, small_button, ConfirmResult, ARROW};
 use crate::bus::{AppCommand, Ctx, PaneState, PaneView};
 use crate::theme::Theme;
-use egui::{Align, FontId, Layout, Pos2, Rect, RichText, Stroke, UiBuilder, Vec2};
+use egui::{Align, FontId, Layout, Pos2, Rect, RichText, Sense, Stroke, UiBuilder, Vec2};
 use egui_phosphor::regular as icon;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -63,6 +63,7 @@ impl DiffLayout {
         DiffLayout { rows, max_chars, digits }
     }
 
+    /// No rows (no hunks).
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -70,6 +71,7 @@ impl DiffLayout {
 
 /// Rendering options for [`show_diff`].
 pub struct DiffOptions<'a> {
+    /// Monospace font size in points.
     pub font_size: f32,
     /// Buttons shown on each hunk header (empty = read-only).
     pub actions: &'a [HunkAction],
@@ -159,7 +161,19 @@ pub fn show_diff(
                         );
                     }
                     Row::Line(hi, li) => {
-                        let Some(l) = diff.hunks.get(hi).and_then(|h| h.lines.get(li)) else { continue };
+                        let Some(h) = diff.hunks.get(hi) else { continue };
+                        let Some(l) = h.lines.get(li) else { continue };
+                        let resp = ui.interact(full, ui.scope_id().with(("diff-line", i)), Sense::click());
+                        resp.context_menu(|ui| {
+                            if ui.button("Copy Line").clicked() {
+                                ui.ctx().copy_text(l.text());
+                                ui.close();
+                            }
+                            if ui.button("Copy Hunk").clicked() {
+                                ui.ctx().copy_text(h.to_text());
+                                ui.close();
+                            }
+                        });
                         let (bg, gbg, marker, mcolor) = match l.kind {
                             LineKind::Add => (Some(add_bg), Some(add_gutter), "+", theme.success.0),
                             LineKind::Del => (Some(del_bg), Some(del_gutter), "-", theme.error.0),

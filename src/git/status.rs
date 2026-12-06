@@ -16,6 +16,7 @@ impl Section {
     /// Display order.
     pub const ALL: [Section; 4] = [Section::Conflicts, Section::Staged, Section::Changes, Section::Untracked];
 
+    /// Section heading.
     pub fn title(self) -> &'static str {
         match self {
             Section::Conflicts => "Merge Conflicts",
@@ -97,9 +98,11 @@ pub struct Status {
 }
 
 impl Status {
+    /// Entries of one section.
     pub fn section(&self, s: Section) -> impl Iterator<Item = &FileChange> {
         self.files.iter().filter(move |f| f.section == s)
     }
+    /// Number of entries in a section.
     pub fn count(&self, s: Section) -> usize {
         self.section(s).count()
     }
@@ -219,6 +222,7 @@ pub enum RepoState {
 }
 
 impl RepoState {
+    /// Short uppercase badge text, `None` when nothing is in progress.
     pub fn label(&self) -> Option<String> {
         match self {
             RepoState::Normal => None,

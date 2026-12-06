@@ -16,9 +16,11 @@ pub enum HunkAction {
 }
 
 impl HunkAction {
+    /// Whether the patch is applied in reverse (`-R`).
     pub fn reverse(self) -> bool {
         matches!(self, HunkAction::Unstage | HunkAction::Discard)
     }
+    /// Button label.
     pub fn label(self) -> &'static str {
         match self {
             HunkAction::Stage => "Stage Hunk",
