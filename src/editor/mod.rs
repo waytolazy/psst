@@ -336,9 +336,17 @@ impl EditorPane {
         let Content::Text(t) = &mut self.content else { return };
         let actions = std::mem::take(&mut t.ed.actions);
         let lsp = ctx.lsp.is_active_for(&self.path);
+        // `:wq`: save synchronously (no format-on-save round trip) so the
+        // close doesn't hit the unsaved-changes prompt.
+        let closing = actions.contains(&Action::Close);
         for a in actions {
             let pos_of = |t: &TextFile, off: usize| lsp_ui::offset_to_pos(t.ed.doc.buf(), off);
             match a {
+                Action::Save if closing => {
+                    if self.save(ctx).is_err() {
+                        return;
+                    }
+                }
                 Action::Save => self.request_save(ctx),
                 Action::Close => ctx.send(AppCommand::CloseActivePane),
                 Action::ForceClose => {
@@ -502,7 +510,7 @@ impl EditorPane {
                 .max_rect(rect.shrink2(Vec2::new(10.0, 2.0)))
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
-        child.label(RichText::new("●").size(8.0).color(color));
+        child.label(RichText::new(icon::INFO).size(14.0).color(color));
         child.label(RichText::new(text).size(12.0).color(t.text.0));
         child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             for (i, b) in buttons.iter().enumerate().rev() {

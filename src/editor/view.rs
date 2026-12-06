@@ -112,6 +112,8 @@ pub struct Completion {
     pending: bool,
     /// When to send a debounced request.
     due: Option<Instant>,
+    /// When the request was sent (stale requests expire).
+    sent: Option<Instant>,
 }
 
 impl Completion {
@@ -122,6 +124,7 @@ impl Completion {
         self.open = false;
         self.pending = false;
         self.due = None;
+        self.sent = None;
         self.items.clear();
         self.filtered.clear();
     }
@@ -199,6 +202,10 @@ pub struct TextEditor {
     /// A find/goto field handled Enter/Escape this frame: don't let the
     /// editor see the same key.
     swallow_keys: bool,
+    /// Drop the next text event (it belongs to a handled Alt shortcut).
+    suppress_text: bool,
+    /// Syntax name detected for files without highlighting.
+    detected: bool,
     /// Requests for the pane, drained each frame.
     pub actions: Vec<Action>,
 }
@@ -247,6 +254,8 @@ impl TextEditor {
             gutter_rect: Rect::NOTHING,
             has_focus: false,
             swallow_keys: false,
+            suppress_text: false,
+            detected: false,
             actions: Vec::new(),
         }
     }
@@ -265,6 +274,7 @@ impl TextEditor {
         if self.path != path {
             self.path = path.to_path_buf();
             self.hl = None;
+            self.detected = false;
             self.comment = lang::comment_style(path, "");
         }
     }
@@ -434,6 +444,14 @@ impl TextEditor {
             self.vim.reset(&mut host);
         }
         // Syntax detection once the syntax set is ready.
+        if !self.highlight && !self.detected {
+            if let Some(ss) = highlight::syntax_set() {
+                self.detected = true;
+                let syn = highlight::detect(ss, &self.path, self.doc.buf().line(0));
+                self.syntax_name = syn.name.clone();
+                self.comment = lang::comment_style(&self.path, &syn.name);
+            }
+        }
         if self.hl.is_none() && self.highlight {
             if let Some(ss) = highlight::syntax_set() {
                 let syn = highlight::detect(ss, &self.path, self.doc.buf().line(0));
@@ -857,7 +875,23 @@ impl TextEditor {
         let events = ui.input(|i| i.events.clone());
         for ev in events {
             self.ensure_layout(ui.ctx());
-            if self.vim_on && self.vim_event(ui, &ev, f, now) {
+            if self.vim_on {
+                let was_normal = self.vim.mode() == Mode::Normal && self.vim.pending_keys().is_empty() && self.vim.cmdline().is_none();
+                let esc = matches!(ev, Event::Key { key: Key::Escape, pressed: true, .. });
+                if self.vim_event(ui, &ev, f, now) {
+                    if esc && was_normal {
+                        self.find.open = false;
+                        self.goto = None;
+                    }
+                    continue;
+                }
+                let is_key = matches!(ev, Event::Key { pressed: true, .. } | Event::Copy | Event::Cut | Event::Paste(_));
+                self.event(ui, ev, f, now);
+                if is_key && self.vim.mode() != Mode::Insert {
+                    // Editor commands (undo, select all…) may leave the caret
+                    // where normal mode can't be.
+                    self.sync_vim_selection();
+                }
                 continue;
             }
             self.event(ui, ev, f, now);
@@ -957,7 +991,12 @@ impl TextEditor {
                 self.doc.seal_undo();
                 self.completion.close();
             }
-            Event::Text(t) => self.type_text(&t, f, now),
+            Event::Text(t) => {
+                if std::mem::take(&mut self.suppress_text) {
+                    return;
+                }
+                self.type_text(&t, f, now)
+            }
             Event::Ime(ime) => match ime {
                 egui::ImeEvent::Preedit { text, .. } => self.preedit = text,
                 egui::ImeEvent::Commit(t) => {
@@ -967,10 +1006,16 @@ impl TextEditor {
                 _ => {}
             },
             Event::Key { key, pressed: true, modifiers: m, .. } => {
+                self.suppress_text = false;
                 if self.completion_key(key, m, now) {
                     return;
                 }
+                let before = (self.doc.version(), self.doc.sel, self.actions.len(), self.find.open, self.goto.is_some());
                 self.key(ui, key, m, f, now, mac);
+                let after = (self.doc.version(), self.doc.sel, self.actions.len(), self.find.open, self.goto.is_some());
+                // Option+key on macOS also produces a text event: drop it when
+                // the key did something.
+                self.suppress_text = m.alt && before != after;
             }
             _ => {}
         }
@@ -1662,7 +1707,7 @@ impl TextEditor {
                     painter.rect_filled(Rect::from_min_size(Pos2::new(self.gutter_rect.left(), y), Vec2::new(self.text_rect.right() - self.gutter_rect.left(), self.row_h)), 0.0, colors.line_hl);
                 }
                 // Selection.
-                if !sel_r.is_empty() && sel_r.start <= b_end && sel_r.end >= b_start && !(sel_r.end == b_start && rr == 0 && sel_r.start < b_start && false) {
+                if !sel_r.is_empty() && sel_r.start <= b_end && sel_r.end >= b_start {
                     let s = sel_r.start.max(b_start);
                     let e = sel_r.end.min(b_end);
                     let mut x1 = x_of(e);
@@ -1670,7 +1715,7 @@ impl TextEditor {
                         x1 += self.char_w * 0.6;
                     }
                     let x0 = x_of(s);
-                    if x1 > x0 && !(sel_r.end == b_start && sel_r.start < b_start && rr == 0 && s == e) {
+                    if x1 > x0 {
                         tp.rect_filled(Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x1, y + self.row_h)), 2.0, colors.selection);
                     }
                 }
@@ -1939,15 +1984,15 @@ impl TextEditor {
                     .show(ui, |ui| {
                         ui.set_max_width(520.0);
                         for d in &diags {
-                            let c = match d.severity {
-                                Severity::Error => app.error.0,
-                                Severity::Warning => app.warning.0,
-                                Severity::Info => app.info.0,
-                                Severity::Hint => app.text_dim.0,
+                            let (c, ic) = match d.severity {
+                                Severity::Error => (app.error.0, egui_phosphor::regular::X_CIRCLE),
+                                Severity::Warning => (app.warning.0, egui_phosphor::regular::WARNING),
+                                Severity::Info => (app.info.0, egui_phosphor::regular::INFO),
+                                Severity::Hint => (app.text_dim.0, egui_phosphor::regular::LIGHTBULB),
                             };
                             let src = d.source.as_deref().map(|s| format!("  {s}")).unwrap_or_default();
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(egui::RichText::new("●").size(9.0).color(c));
+                                ui.label(egui::RichText::new(ic).size(13.0).color(c));
                                 ui.label(egui::RichText::new(&d.message).color(app.text.0));
                                 if !src.is_empty() {
                                     ui.label(egui::RichText::new(src).size(11.0).color(app.text_faint.0));
@@ -2088,11 +2133,16 @@ impl TextEditor {
             self.refilter_completion();
         }
 
+        // A server that never answers must not block future requests.
+        if self.completion.pending && self.completion.sent.is_some_and(|s| s.elapsed() > Duration::from_secs(5)) {
+            self.completion.close();
+        }
         // Completion timer.
         if let Some(due) = self.completion.due {
             let now_i = Instant::now();
             if now_i >= due {
                 self.completion.due = None;
+                self.completion.sent = Some(now_i);
                 self.actions.push(Action::Completion(self.doc.sel.head));
             } else {
                 ui.ctx().request_repaint_after(due - now_i);
