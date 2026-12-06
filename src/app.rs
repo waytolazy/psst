@@ -528,8 +528,9 @@ impl TeraxApp {
 
     fn apply_theme(&mut self, egui_ctx: &egui::Context) {
         self.theme = self.themes.get(&self.settings.theme);
+        // The background texture is reloaded by `paint_background` only when
+        // the image path or blur changes.
         self.theme.apply(egui_ctx);
-        self.bg = None;
     }
 
     fn persist_settings(&mut self) {
@@ -1437,9 +1438,6 @@ impl eframe::App for TeraxApp {
             let root = self.root().to_path_buf();
             self.lsp.configure(&self.settings.lsp, &root);
         }
-        if changed.any {
-            self.profiles = shell::available_profiles();
-        }
         self.dialogs(&ctx);
         self.toasts_ui(&ctx);
         self.dispatch(&ctx);
@@ -1448,6 +1446,7 @@ impl eframe::App for TeraxApp {
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {}
 
     fn on_exit(&mut self) {
+        self.settings_win.flush(&self.settings, &mut self.themes);
         self.save_spaces();
         for sp in &mut self.spaces {
             close_space_panes(sp, &mut self.lsp);

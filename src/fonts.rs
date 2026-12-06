@@ -12,19 +12,22 @@ pub fn install(ctx: &egui::Context, settings: &Settings) {
         mono.push("phosphor".into());
     }
     if let Some(path) = &settings.mono_font {
-        match std::fs::read(path) {
+        // egui panics on font data it can't parse, so validate first (the file
+        // may have been replaced or deleted since it was picked).
+        match crate::settings_ui::check_font(path).and_then(|()| std::fs::read(path).map_err(|e| e.to_string())) {
             Ok(bytes) => {
                 fonts.font_data.insert("user-mono".into(), Arc::new(FontData::from_owned(bytes)));
                 if let Some(mono) = fonts.families.get_mut(&FontFamily::Monospace) {
                     mono.insert(0, "user-mono".into());
                 }
             }
-            Err(e) => log::warn!("cannot load font {}: {e}", path.display()),
+            Err(e) => log::warn!("ignoring custom font {}: {e}", path.display()),
         }
     }
     ctx.set_fonts(fonts);
 
-    ctx.global_style_mut(|style| {
+    // Both style slots (dark + light themes) get the app's fonts and spacing.
+    ctx.all_styles_mut(|style| {
         use egui::{FontId, TextStyle};
         let s = settings.ui_font_size;
         style.text_styles = [
