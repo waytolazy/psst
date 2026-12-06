@@ -1,8 +1,31 @@
 //! Shell detection, launch preparation (with shell integration), and an OSC
 //! scanner that extracts cwd / command-block events from PTY output.
 //! OWNER: shell agent. Contract below must stay source-compatible.
+//!
+//! * [`available_profiles`] / [`default_profile`]: which shells exist here.
+//! * [`prepare_launch`]: how to start one in a PTY (program, arguments,
+//!   environment, working directory), including the shell integration that
+//!   makes it report its working directory and mark its prompts.
+//! * [`OscScanner`]: turns those reports, found in the PTY output, into
+//!   [`ShellEvent`]s.
+//! * [`quote_path`]: quotes a path for typing into a given shell.
 
-use std::path::{Path, PathBuf};
+mod detect;
+mod host;
+mod integration;
+mod osc;
+mod quote;
+mod wsl;
+
+#[cfg(all(test, unix))]
+mod pty_tests;
+
+use std::path::PathBuf;
+
+pub use detect::{available_profiles, default_profile};
+pub use integration::prepare_launch;
+pub use osc::OscScanner;
+pub use quote::quote_path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ShellKind {
@@ -34,6 +57,8 @@ pub struct ShellProfile {
 pub struct LaunchSpec {
     pub program: PathBuf,
     pub args: Vec<String>,
+    /// Variables to set on top of the inherited environment. A variable with
+    /// an empty value is meant to be empty (or absent) in the shell.
     pub env: Vec<(String, String)>,
     pub cwd: Option<PathBuf>,
     /// Text the terminal must write to the PTY right after spawning (e.g. an
@@ -42,9 +67,14 @@ pub struct LaunchSpec {
 }
 
 /// Events parsed out of terminal output by [`OscScanner`].
+///
+/// Shells (and anything running in them) may repeat marks, e.g. redraw a
+/// prompt or have a second integration installed, so consumers should treat
+/// each event as "the shell is now in this state" rather than count them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellEvent {
-    /// OSC 7 working directory.
+    /// OSC 7 working directory (only directories on this machine; reports
+    /// from a remote host over ssh are dropped).
     Cwd(PathBuf),
     /// OSC 133;A
     PromptStart,
@@ -54,63 +84,4 @@ pub enum ShellEvent {
     CommandExecuted,
     /// OSC 133;D[;exit]
     CommandFinished { exit_code: Option<i32> },
-}
-
-/// All shells available on this machine (default first).
-pub fn available_profiles() -> Vec<ShellProfile> {
-    vec![default_profile(None)]
-}
-
-/// The profile with `id`, else the platform default.
-pub fn default_profile(id: Option<&str>) -> ShellProfile {
-    let _ = id;
-    let program = std::env::var_os("SHELL")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }));
-    ShellProfile {
-        id: "default".into(),
-        name: "Shell".into(),
-        program,
-        args: vec![],
-        kind: ShellKind::Other,
-    }
-}
-
-/// Build the launch spec for `profile`, optionally injecting shell integration
-/// (OSC 7 cwd + OSC 133 prompt marks) and an initial command to run.
-pub fn prepare_launch(
-    profile: &ShellProfile,
-    cwd: Option<&Path>,
-    integration: bool,
-    initial_command: Option<&str>,
-) -> anyhow::Result<LaunchSpec> {
-    let _ = integration;
-    Ok(LaunchSpec {
-        program: profile.program.clone(),
-        args: profile.args.clone(),
-        env: vec![("TERM".into(), "xterm-256color".into())],
-        cwd: cwd.map(Path::to_path_buf),
-        pending_input: initial_command.map(|c| format!("{c}\r")),
-    })
-}
-
-/// Quote a path so it can be pasted into `kind`'s command line safely.
-pub fn quote_path(path: &Path, kind: ShellKind) -> String {
-    let _ = kind;
-    format!("'{}'", path.display())
-}
-
-/// Incremental scanner over raw PTY output bytes. Must handle sequences split
-/// across `feed` calls. Does not modify the stream.
-#[derive(Default, Debug)]
-pub struct OscScanner {}
-
-impl OscScanner {
-    pub fn new() -> Self {
-        Self::default()
-    }
-    pub fn feed(&mut self, bytes: &[u8]) -> Vec<ShellEvent> {
-        let _ = bytes;
-        Vec::new()
-    }
 }

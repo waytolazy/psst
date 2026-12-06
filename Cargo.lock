@@ -5006,6 +5006,7 @@ dependencies = [
  "egui_extras",
  "env_logger",
  "fuzzy-matcher",
+ "gethostname",
  "ignore",
  "image",
  "log",

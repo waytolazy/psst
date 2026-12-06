@@ -47,6 +47,8 @@ which = "7"
 lsp-types = "0.97"
 url = "2"
 raw-window-handle = "0.6"
+# shell: local hostname, to tell local OSC 7 working directories from remote (ssh) ones
+gethostname = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 wry = "0.53"
