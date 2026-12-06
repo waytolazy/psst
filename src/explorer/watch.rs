@@ -65,10 +65,6 @@ impl<K: Hash + Eq + Ord + Clone> Debouncer<K> {
         self.pending.values().map(|(first, last)| self.due(*first, *last)).min()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.pending.is_empty()
-    }
-
     pub fn clear(&mut self) {
         self.pending.clear();
     }
@@ -132,6 +128,10 @@ pub struct WatchEvent {
     /// Entries may have been added, removed or renamed (as opposed to file
     /// contents changing), so the listings of the parents are out of date.
     pub structural: bool,
+    /// The paths themselves appeared, disappeared or were renamed. A watched
+    /// folder this happens to is a different folder afterwards and has to be
+    /// watched anew.
+    pub identity: bool,
     /// Something changed in the git directory (HEAD, index…).
     pub git: bool,
     /// The OS dropped events; everything visible must be re-read.
@@ -154,6 +154,8 @@ pub fn translate(kind: &EventKind, paths: &[PathBuf], rescan: bool, routing: &Ro
     let mut ev = WatchEvent { rescan, ..Default::default() };
     if !matches!(kind, EventKind::Access(_)) {
         ev.structural = !matches!(kind, EventKind::Modify(ModifyKind::Data(_)));
+        ev.identity =
+            matches!(kind, EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)));
         for p in paths {
             let in_git = routing.git_dir.as_deref().is_some_and(|g| p == g || p.parent() == Some(g));
             if in_git {
@@ -186,6 +188,9 @@ pub struct Batch {
     pub structural: Vec<PathBuf>,
     /// Files whose contents changed. Sorted.
     pub content: Vec<PathBuf>,
+    /// The subset of `structural` that was created, removed or renamed.
+    /// Sorted.
+    pub identity: Vec<PathBuf>,
     pub git: bool,
     pub rescan: bool,
 }
@@ -199,6 +204,7 @@ pub struct Batch {
 pub struct Inbox {
     structural: HashSet<PathBuf>,
     content: HashSet<PathBuf>,
+    identity: HashSet<PathBuf>,
     git: bool,
     rescan: bool,
 }
@@ -217,11 +223,15 @@ impl Inbox {
         let was_empty = self.is_empty();
         self.git |= ev.git;
         self.rescan |= ev.rescan;
+        if ev.identity {
+            self.identity.extend(ev.paths.iter().cloned());
+        }
         let set = if ev.structural { &mut self.structural } else { &mut self.content };
         set.extend(ev.paths);
         if self.structural.len() + self.content.len() > INBOX_LIMIT {
             self.structural.clear();
             self.content.clear();
+            self.identity.clear();
             self.rescan = true;
         }
         was_empty
@@ -240,6 +250,7 @@ impl Inbox {
         Some(Batch {
             structural: sorted(&mut self.structural),
             content: sorted(&mut self.content),
+            identity: sorted(&mut self.identity),
             git: std::mem::take(&mut self.git),
             rescan: std::mem::take(&mut self.rescan),
         })
@@ -459,14 +470,14 @@ mod tests {
     fn debounce_waits_for_quiet() {
         let t0 = Instant::now();
         let mut d = debouncer();
-        assert!(d.is_empty());
+        assert_eq!(d.next_deadline(), None);
         assert_eq!(d.next_deadline(), None);
         d.push("a", t0);
         assert_eq!(d.next_deadline(), Some(t0 + 150 * MS));
         assert!(d.take_ready(t0).is_empty());
         assert!(d.take_ready(t0 + 149 * MS).is_empty());
         assert_eq!(d.take_ready(t0 + 150 * MS), ["a"]);
-        assert!(d.is_empty());
+        assert_eq!(d.next_deadline(), None);
         assert!(d.take_ready(t0 + 500 * MS).is_empty(), "released only once");
     }
 
@@ -510,7 +521,7 @@ mod tests {
         d.push("busy", t0 + 1100 * MS);
         assert_eq!(d.next_deadline(), Some(t0 + 1250 * MS));
         d.clear();
-        assert!(d.is_empty());
+        assert_eq!(d.next_deadline(), None);
     }
 
     #[test]
@@ -559,7 +570,10 @@ mod tests {
     fn structural_and_content_events() {
         let r = routing();
         let created = translate(&EventKind::Create(CreateKind::File), &[p("/r/src/new.rs")], false, &r).unwrap();
-        assert_eq!(created, WatchEvent { paths: vec![p("/r/src/new.rs")], structural: true, git: false, rescan: false });
+        assert_eq!(
+            created,
+            WatchEvent { paths: vec![p("/r/src/new.rs")], structural: true, identity: true, git: false, rescan: false }
+        );
 
         for kind in [
             EventKind::Remove(RemoveKind::Any),
@@ -571,9 +585,18 @@ mod tests {
         ] {
             assert!(translate(&kind, &[p("/r/a")], false, &r).unwrap().structural, "{kind:?}");
         }
+        // Only appearing, disappearing and renaming change what a path *is*.
+        let identity = |kind: EventKind| translate(&kind, &[p("/r/a")], false, &r).unwrap().identity;
+        assert!(identity(EventKind::Remove(RemoveKind::Folder)));
+        assert!(identity(EventKind::Modify(ModifyKind::Name(RenameMode::From))));
+        assert!(!identity(EventKind::Modify(ModifyKind::Any)));
+        assert!(!identity(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))));
 
         let saved = translate(&EventKind::Modify(ModifyKind::Data(DataChange::Content)), &[p("/r/a.txt")], false, &r);
-        assert_eq!(saved, Some(WatchEvent { paths: vec![p("/r/a.txt")], structural: false, git: false, rescan: false }));
+        assert_eq!(
+            saved,
+            Some(WatchEvent { paths: vec![p("/r/a.txt")], structural: false, identity: false, git: false, rescan: false })
+        );
     }
 
     #[test]
@@ -588,7 +611,7 @@ mod tests {
     fn git_directory_events_only_flag_git() {
         let r = routing();
         let head = translate(&EventKind::Modify(ModifyKind::Any), &[p("/r/.git/HEAD")], false, &r).unwrap();
-        assert_eq!(head, WatchEvent { paths: vec![], structural: true, git: true, rescan: false });
+        assert_eq!(head, WatchEvent { paths: vec![], structural: true, identity: false, git: true, rescan: false });
         let index = translate(&EventKind::Create(CreateKind::File), &[p("/r/.git/index")], false, &r).unwrap();
         assert!(index.git && index.paths.is_empty());
 
@@ -646,11 +669,18 @@ mod tests {
         assert!(!inbox.absorb(ev("/r/a", true)));
         assert!(!inbox.absorb(ev("/r/a", true)), "duplicates fold");
         assert!(!inbox.absorb(ev("/r/c.txt", false)));
+        assert!(!inbox.absorb(WatchEvent { paths: vec![p("/r/b")], structural: true, identity: true, ..Default::default() }));
         assert!(!inbox.absorb(WatchEvent { git: true, ..Default::default() }));
         let batch = inbox.take().unwrap();
         assert_eq!(
             batch,
-            Batch { structural: vec![p("/r/a"), p("/r/b")], content: vec![p("/r/c.txt")], git: true, rescan: false }
+            Batch {
+                structural: vec![p("/r/a"), p("/r/b")],
+                content: vec![p("/r/c.txt")],
+                identity: vec![p("/r/b")],
+                git: true,
+                rescan: false
+            }
         );
         assert_eq!(inbox.take(), None);
         assert!(inbox.absorb(ev("/r/a", false)), "empty again: next event wakes");
@@ -660,10 +690,11 @@ mod tests {
     fn inbox_overflow_becomes_a_rescan() {
         let mut inbox = Inbox::default();
         for i in 0..=INBOX_LIMIT {
-            inbox.absorb(WatchEvent { paths: vec![p(&format!("/r/f{i}"))], structural: i % 2 == 0, ..Default::default() });
+            let structural = i % 2 == 0;
+            inbox.absorb(WatchEvent { paths: vec![p(&format!("/r/f{i}"))], structural, identity: structural, ..Default::default() });
         }
         let batch = inbox.take().unwrap();
-        assert!(batch.rescan && batch.structural.is_empty() && batch.content.is_empty());
+        assert!(batch.rescan && batch.structural.is_empty() && batch.content.is_empty() && batch.identity.is_empty());
     }
 
     /// Collect batches until one satisfies `accept`. Returns everything seen
@@ -758,7 +789,7 @@ mod tests {
 
         std::fs::remove_dir(&sub).unwrap();
         std::fs::create_dir(&sub).unwrap();
-        assert!(wait_for(&watcher, |b| b.structural.contains(&sub)).is_some());
+        assert!(wait_for(&watcher, |b| b.identity.contains(&sub)).is_some());
 
         watcher.watch(&root, vec![root.clone(), sub.clone()], vec![sub.clone()]);
         settle(&watcher);

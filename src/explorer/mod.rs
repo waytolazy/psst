@@ -56,6 +56,9 @@ const ROOT_RETRY: Duration = Duration::from_secs(2);
 const REVEAL_TIMEOUT: Duration = Duration::from_secs(3);
 /// Typing pauses longer than this start a new type-ahead prefix.
 const TYPE_AHEAD_RESET: Duration = Duration::from_millis(700);
+/// Changed paths per watcher batch that are checked against the ignore
+/// state individually.
+const MAX_IGNORE_LOOKUPS: usize = 32;
 /// With an active query, the index is rebuilt at most this often when files
 /// change.
 const REINDEX_INTERVAL: Duration = Duration::from_secs(2);
@@ -395,30 +398,35 @@ impl Explorer {
     fn poll_watcher(&mut self, now: Instant) {
         let Some(batch) = self.watcher.take() else { return };
         if batch.rescan {
+            // Events were lost: trust nothing.
             self.tree.mark_all_stale();
+            self.tree.refresh();
+            self.rewatch.extend(self.tree.visible_dirs().iter().cloned());
             self.search.dirty = true;
             self.git_refresh.request(now);
         }
         if batch.git {
             self.git_refresh.request(now);
         }
-        let mut relevant = false;
         for path in &batch.structural {
             if let Some(parent) = path.parent().filter(|p| self.tree.tracks(p)) {
                 self.debounce.push(parent.to_path_buf(), now);
             }
             if self.tree.tracks(path) {
-                // The folder itself was deleted, replaced or moved: its
-                // listing and its watch are both suspect.
                 self.debounce.push(path.clone(), now);
-                self.rewatch.push(path.clone());
             }
-            relevant |= !self.is_ignored(path);
         }
-        relevant |= batch.content.iter().any(|p| !self.is_ignored(p));
+        for path in batch.identity.iter().filter(|p| self.tree.tracks(p)) {
+            // A tracked folder was deleted, replaced or moved. Whatever is
+            // at its path now is not what is being watched.
+            self.rewatch.push(path.clone());
+        }
+        // Git does not care about ignored files, and neither does the search
+        // index. Looking a path up scans its folder's listing, so only do it
+        // for small batches; a big one is assumed to matter.
+        let changed = || batch.structural.iter().chain(&batch.content);
+        let relevant = changed().count() > MAX_IGNORE_LOOKUPS || changed().any(|p| !self.is_ignored(p));
         if relevant {
-            // Git does not care about ignored files, and neither does the
-            // search index.
             self.git_refresh.request(now);
             self.search.dirty = true;
         }

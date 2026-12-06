@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(out.open, Some(root.join("a.txt")), "new files are opened");
         assert!(out.changed() && out.errors.is_empty());
         assert_eq!(out.focus(), Some(root.join("a.txt").as_path()));
-        assert_eq!(out.touched_dirs(), [root.clone()]);
+        assert_eq!(out.touched_dirs(), vec![root.clone()]);
 
         let out = run(Job::CreateDir { parent: root.clone(), name: "dir".into() }, &no_release);
         assert_eq!(out.created, [root.join("dir")]);

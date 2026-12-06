@@ -171,21 +171,23 @@ pub fn create_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
 /// is the case for a case-only rename on a case-insensitive file system.
 fn same_entry(a: &Path, b: &Path) -> bool {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
-    if a.parent() != b.parent() || name(a) != name(b) {
-        return false;
+    a.parent() == b.parent() && name(a) == name(b) && same_inode(a, b)
+}
+
+#[cfg(unix)]
+fn same_inode(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (a.symlink_metadata(), b.symlink_metadata()) {
+        (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+        _ => false,
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        match (a.symlink_metadata(), b.symlink_metadata()) {
-            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
-            _ => false,
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+}
+
+/// Without inode numbers, go by the names alone: on Windows two names in one
+/// folder that differ only by case are the same entry.
+#[cfg(not(unix))]
+fn same_inode(_a: &Path, _b: &Path) -> bool {
+    true
 }
 
 /// Rename `from` to `new_name` within its folder and return the new path.

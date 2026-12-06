@@ -179,10 +179,6 @@ impl Tree {
         }
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
     pub fn filter(&self) -> Filter {
         self.filter
     }

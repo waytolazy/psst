@@ -231,32 +231,37 @@ impl Explorer {
             .corner_radius(4)
             .inner_margin(Margin::symmetric(6, 3))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                // Laid out from the right so the text field takes exactly
+                // what is left: content wider than the panel would make the
+                // sidebar grow.
+                let size = vec2(ui.available_width(), 18.0);
+                ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    ui.label(RichText::new(icon::MAGNIFYING_GLASS).size(13.0).color(theme.text_faint.0));
-                    let has_text = !self.search.query.is_empty();
-                    let clear_w = if has_text { 18.0 } else { 0.0 };
-                    let resp = ui.add(
-                        TextEdit::singleline(&mut self.search.query)
-                            .id(id)
-                            .hint_text(RichText::new("Search files").color(theme.text_faint.0))
-                            .frame(Frame::NONE)
-                            .margin(Margin::ZERO)
-                            .text_color(theme.text.0)
-                            .desired_width((ui.available_width() - clear_w).max(20.0))
-                            .event_filter(LOCK_KEYS),
-                    );
-                    if std::mem::take(&mut self.focus_search) {
-                        resp.request_focus();
-                    }
-                    if has_text {
-                        let (rect, clear) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::click());
-                        let color = if clear.hovered() { theme.text.0 } else { theme.text_faint.0 };
+                    let mut clear = false;
+                    if !self.search.query.is_empty() {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::click());
+                        let color = if resp.hovered() { theme.text.0 } else { theme.text_faint.0 };
                         ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon::X, FontId::proportional(11.0), color);
-                        if clear.on_hover_text("Clear").clicked() {
-                            self.search.query.clear();
+                        clear = resp.on_hover_text("Clear").clicked();
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.label(RichText::new(icon::MAGNIFYING_GLASS).size(13.0).color(theme.text_faint.0));
+                        let resp = ui.add(
+                            TextEdit::singleline(&mut self.search.query)
+                                .id(id)
+                                .hint_text(RichText::new("Search files").color(theme.text_faint.0))
+                                .frame(Frame::NONE)
+                                .margin(Margin::ZERO)
+                                .text_color(theme.text.0)
+                                .desired_width(ui.available_width())
+                                .event_filter(LOCK_KEYS),
+                        );
+                        if std::mem::take(&mut self.focus_search) || clear {
                             resp.request_focus();
                         }
+                    });
+                    if clear {
+                        self.search.query.clear();
                     }
                 });
             });
@@ -793,8 +798,16 @@ impl Explorer {
         let total = self.search.results.total;
         let shown = self.search.results.hits.len();
         // One extra row carries the status line.
+        // Results lag the typed query by a frame or two.
+        let up_to_date = self.search.results.query == self.search.query;
         let status: Option<String> = if shown == 0 {
-            Some(if self.search.results.indexing { "Indexing…".into() } else { "No matching files".into() })
+            Some(if self.search.results.indexing {
+                "Indexing…".into()
+            } else if up_to_date {
+                "No matching files".into()
+            } else {
+                "Searching…".into()
+            })
         } else if total > shown {
             Some(format!("{} more matches. Keep typing to narrow down.", total - shown))
         } else if self.search.results.truncated {
