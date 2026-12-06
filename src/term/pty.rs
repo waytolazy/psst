@@ -287,7 +287,13 @@ mod tests {
             args: vec!["-c".into(), "trap '' HUP; sleep 5".into()],
             ..Default::default()
         };
-        let (mut proc, _reader) = PtyProcess::spawn(&spec, pty_size(80, 24, 0, 0), || {}).unwrap();
+        let (mut proc, mut reader) = PtyProcess::spawn(&spec, pty_size(80, 24, 0, 0), || {}).unwrap();
+        // Drain output like the app's reader thread does: on macOS a child
+        // can't finish exiting while unread output sits in the PTY.
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while matches!(reader.read(&mut buf), Ok(n) if n > 0) {}
+        });
         std::thread::sleep(Duration::from_millis(200));
         let start = Instant::now();
         proc.shutdown();
