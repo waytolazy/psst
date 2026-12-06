@@ -155,7 +155,6 @@ struct Layout {
     grid: Rect,
     bar: Option<Rect>,
     scrollbar: Rect,
-    search: Rect,
 }
 
 pub struct TerminalPane {
@@ -180,6 +179,8 @@ pub struct TerminalPane {
     scroll: ScrollAccumulator,
     scrollbar_grab: Option<f32>,
     search: SearchState,
+    /// Screen rect of the search bar last frame.
+    search_rect: Option<Rect>,
     input_bar: InputBar,
     /// Per-pane override of `settings.terminal.input_bar`.
     input_bar_override: Option<bool>,
@@ -244,6 +245,7 @@ impl TerminalPane {
             scroll: ScrollAccumulator::default(),
             scrollbar_grab: None,
             search: SearchState::default(),
+            search_rect: None,
             input_bar: InputBar::default(),
             input_bar_override: None,
             hover: None,
@@ -446,14 +448,7 @@ impl TerminalPane {
             cell_width: (m.cell.x * m.ppp).round() as u16,
             cell_height: (m.cell.y * m.ppp).round() as u16,
         };
-        {
-            let mut cur = self.shared.window_size.lock();
-            if (cur.num_cols, cur.num_lines, cur.cell_width, cur.cell_height)
-                != (ws.num_cols, ws.num_lines, ws.cell_width, ws.cell_height)
-            {
-                *cur = ws;
-            }
-        }
+        *self.shared.window_size.lock() = ws;
         if size == self.size {
             return;
         }
@@ -613,6 +608,15 @@ impl TerminalPane {
         }
     }
 
+    /// Move the end of the selection being dragged to `cell`.
+    fn extend_selection(&self, cell: ViewCell) {
+        let mut term = self.term.lock();
+        let point = selection::to_point(term.grid().display_offset(), cell);
+        if let Some(sel) = term.selection.as_mut() {
+            sel.update(point, cell.side);
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn handle_mouse(
         &mut self,
@@ -631,11 +635,11 @@ impl TerminalPane {
         let offset = self.term.lock().grid().display_offset();
         let cell_at = |p: egui::Pos2| selection::cell_at(p, lay.origin, m.cell, cols, rows);
         let hovered = resp.hovered() || resp.is_pointer_button_down_on();
-        let search_open = self.search.open;
+        let search_rect = self.search_rect.filter(|_| self.search.open);
         let in_grid = |p: egui::Pos2| {
             lay.hit.contains(p)
                 && !(history > 0 && lay.scrollbar.contains(p))
-                && !(search_open && lay.search.contains(p))
+                && !search_rect.is_some_and(|r| r.contains(p))
         };
         let plat = Platform::current(ctx.settings.terminal.option_as_meta);
         let link_mod = |mods: Modifiers| if plat.mac { mods.mac_cmd || mods.command } else { mods.ctrl };
@@ -695,11 +699,17 @@ impl TerminalPane {
                         }
                     }
                     if *button == PointerButton::Primary && self.selecting {
+                        self.extend_selection(cell_at(*pos));
                         self.selecting = false;
                         if ctx.settings.terminal.copy_on_select {
                             self.copy_selection();
                         }
                     }
+                }
+                Event::PointerMoved(pos) if self.selecting => self.extend_selection(cell_at(*pos)),
+                // Linux primary-selection paste (middle click), unless the app wants the mouse.
+                Event::MiddleClickPaste { pos, text } if hovered && in_grid(*pos) && !reporting(Modifiers::NONE) => {
+                    self.paste(text);
                 }
                 Event::MouseWheel { unit, delta, modifiers, .. } if hovered => {
                     let lines = match unit {
@@ -743,11 +753,8 @@ impl TerminalPane {
                     term.scroll_display(Scroll::Delta(auto));
                     ui.ctx().request_repaint_after(Duration::from_millis(30));
                 }
-                let offset = term.grid().display_offset();
-                let point = selection::to_point(offset, cell);
-                if let Some(sel) = term.selection.as_mut() {
-                    sel.update(point, cell.side);
-                }
+                drop(term);
+                self.extend_selection(cell);
             } else if self.selecting {
                 // Release happened outside our events (e.g. window lost focus).
                 self.selecting = false;
@@ -998,13 +1005,12 @@ impl PaneView for TerminalPane {
         let hit = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - bar_h));
         let bar = show_bar.then(|| Rect::from_min_max(pos2(rect.left(), rect.bottom() - bar_h), rect.max));
         let scrollbar = Rect::from_min_max(pos2(rect.right() - SCROLLBAR_W, grid.top()), pos2(rect.right(), grid.bottom()));
-        let search_w = 380.0_f32.min(rect.width() - 8.0);
-        let search = Rect::from_min_size(pos2(rect.right() - search_w - 4.0, rect.top() + 4.0), vec2(search_w, 34.0));
-        let lay = Layout { origin, hit, grid, bar, scrollbar, search };
+        let lay = Layout { origin, hit, grid, bar, scrollbar };
 
         // ---- focus
         let id = ui.scope_id().with("terax-term-grid");
         let bar_id = id.with("input-bar");
+        let search_id = id.with("search-field");
         let resp = ui.interact(hit, id, Sense::click_and_drag());
         let events = ui.input(|i| i.events.clone());
         let pressed_here = events.iter().any(|e| {
@@ -1025,9 +1031,13 @@ impl PaneView for TerminalPane {
             } else if !show_bar && focused_id == Some(bar_id) {
                 ui.memory_mut(|mem| mem.request_focus(id));
             }
-        } else if focused_id == Some(id) || focused_id == Some(bar_id) {
-            ui.memory_mut(|mem| mem.surrender_focus(id));
-            ui.memory_mut(|mem| mem.surrender_focus(bar_id));
+        } else if focused_id.is_some_and(|f| [id, bar_id, search_id].contains(&f)) {
+            // Another pane became active: let it take keyboard focus.
+            ui.memory_mut(|mem| {
+                for own in [id, bar_id, search_id] {
+                    mem.surrender_focus(own);
+                }
+            });
             egui_ctx.request_repaint();
         }
         let grid_focused = active && ui.memory(|mem| mem.has_focus(id));
@@ -1059,29 +1069,6 @@ impl PaneView for TerminalPane {
         }
         let history_now = self.term.lock().history_size();
         self.handle_mouse(ui, ctx, &resp, &events, &lay, &m, mode, rows, history_now);
-
-        // ---- search
-        if self.search.open {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(lay.search).layout(egui::Layout::right_to_left(egui::Align::Min)));
-            let action = self.search.bar_ui(&mut child, theme, ctx.settings.terminal.font_size);
-            match action {
-                SearchAction::None => {}
-                SearchAction::Changed => {
-                    self.search.recompile();
-                    self.search.step(&mut self.term.lock(), true);
-                }
-                SearchAction::Older => {
-                    self.search.step(&mut self.term.lock(), true);
-                }
-                SearchAction::Newer => {
-                    self.search.step(&mut self.term.lock(), false);
-                }
-                SearchAction::Close => {
-                    self.search.close();
-                    ui.memory_mut(|mem| mem.request_focus(id));
-                }
-            }
-        }
 
         // ---- snapshot
         let generation = self.shared.generation.load(Ordering::Relaxed);
@@ -1144,7 +1131,7 @@ impl PaneView for TerminalPane {
         self.widths.prepare(&egui_ctx, &m.font, m.cell.x, &snap);
         let now = Instant::now();
         let since_input = now.saturating_duration_since(self.blink_epoch);
-        let blinking = pane_focused
+        let blinking = grid_focused
             && snap.cursor.is_some_and(|c| c.blinking)
             && since_input < BLINK_TIMEOUT;
         let blink_on = !blinking || (since_input.as_millis() / BLINK.as_millis()) % 2 == 0;
@@ -1156,7 +1143,7 @@ impl PaneView for TerminalPane {
         let style = Style {
             selection: theme.term_selection.0,
             search_match: theme.warning.0.gamma_multiply(0.35),
-            search_focused: theme.warning.0.gamma_multiply(0.75),
+            search_focused: theme.warning.0,
             separator: theme.border.0,
             gutter_ok: theme.text_faint.0,
             gutter_error: theme.error.0,
@@ -1176,7 +1163,7 @@ impl PaneView for TerminalPane {
         let frame = FrameInfo {
             origin,
             style: &style,
-            cursor: CursorDraw { focused: pane_focused, blink_on },
+            cursor: CursorDraw { focused: grid_focused, blink_on },
             statuses: &statuses,
             block_above,
         };
@@ -1228,7 +1215,11 @@ impl PaneView for TerminalPane {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar_rect));
             child.set_clip_rect(bar_rect.intersect(ui.clip_rect()));
             let font = FontId::monospace(ctx.settings.terminal.font_size);
-            match self.input_bar.ui(&mut child, bar_id, theme, font) {
+            let action = self.input_bar.ui(&mut child, bar_id, theme, font);
+            if self.input_bar.height(m.font_height) != bar_h {
+                egui_ctx.request_repaint();
+            }
+            match action {
                 InputBarAction::None => {}
                 InputBarAction::Submit(text) => {
                     let bracketed = mode.contains(TermMode::BRACKETED_PASTE);
@@ -1236,10 +1227,41 @@ impl PaneView for TerminalPane {
                 }
                 InputBarAction::FocusGrid => ui.memory_mut(|mem| mem.request_focus(id)),
             }
-            if child.response().clicked() || ui.memory(|mem| mem.has_focus(bar_id)) {
-                interacted = interacted || child.ui_contains_pointer() && ui.input(|i| i.pointer.any_pressed());
+            interacted |= child.ui_contains_pointer() && ui.input(|i| i.pointer.any_pressed());
+        }
+        // ---- search
+        if self.search.open {
+            let font_size = ctx.settings.terminal.font_size;
+            let area = egui::Area::new(id.with("search"))
+                .order(egui::Order::Middle)
+                .fixed_pos(pos2(rect.right() - 6.0, rect.top() + 6.0))
+                .pivot(egui::Align2::RIGHT_TOP)
+                .constrain_to(rect)
+                .show(&egui_ctx, |ui| self.search.bar_ui(ui, search_id, theme, font_size));
+            self.search_rect = Some(area.response.rect);
+            let action = area.inner;
+            match action {
+                SearchAction::None => {}
+                SearchAction::Changed => {
+                    self.search.recompile();
+                    self.search.step(&mut self.term.lock(), true);
+                }
+                SearchAction::Older => {
+                    self.search.step(&mut self.term.lock(), true);
+                }
+                SearchAction::Newer => {
+                    self.search.step(&mut self.term.lock(), false);
+                }
+                SearchAction::Close => {
+                    self.search.close();
+                    ui.memory_mut(|mem| mem.request_focus(id));
+                }
+            }
+            if action != SearchAction::None {
+                egui_ctx.request_repaint();
             }
         }
+
         if !reporting || resp.context_menu_opened() {
             resp.context_menu(|ui| self.context_menu(ui, ctx, selection_present, show_bar));
         }

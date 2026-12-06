@@ -448,7 +448,8 @@ pub fn build(snap: &Snapshot, m: &Metrics, frame: &FrameInfo, uniform: &mut dyn 
         let mut bold_job = RowJob::new(m.font.clone());
         for col in 0..snap.cols {
             let Some(c) = cell(col) else { continue };
-            let color = if is_block_cursor_cell(row, col) { cursor_text_color(c) } else { c.fg };
+            let inverted = is_block_cursor_cell(row, col) || c.overlay & OV_FOCUSED_MATCH != 0;
+            let color = if inverted { cursor_text_color(c) } else { c.fg };
             if !has_glyph(c) {
                 job.space();
                 bold_job.space();
@@ -579,7 +580,14 @@ pub fn build(snap: &Snapshot, m: &Metrics, frame: &FrameInfo, uniform: &mut dyn 
             }
         }
     }
-    flush(&mut out, current, seg_start, snap.rows);
+    // The last block ends at the cursor / last written row, not the viewport.
+    let last_content = (0..snap.rows)
+        .rev()
+        .find(|r| (0..snap.cols).any(|c| snap.cell(*r, c).is_some_and(|x| has_glyph(x) || !x.default_bg)))
+        .map_or(0, |r| r + 1);
+    let cursor_end = snap.cursor.map_or(0, |c| c.line + 1);
+    let end = last_content.max(cursor_end).clamp(seg_start + 1, snap.rows.max(seg_start + 1));
+    flush(&mut out, current, seg_start, end.min(snap.rows));
     out
 }
 

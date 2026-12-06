@@ -363,6 +363,20 @@ pub fn encode_mouse(
     }
 }
 
+/// Consume a key press with *exactly* these modifiers (egui's `consume_key`
+/// ignores extra Shift/Alt, which would turn Shift+Enter into Enter).
+pub fn consume_exact(input: &mut egui::InputState, mods: Modifiers, key: Key) -> bool {
+    let mut hit = false;
+    input.events.retain(|e| match e {
+        egui::Event::Key { key: k, pressed: true, modifiers, .. } if !hit && *k == key && modifiers.matches_exact(mods) => {
+            hit = true;
+            false
+        }
+        _ => true,
+    });
+    hit
+}
+
 /// Smooth-scroll accumulator: turns fractional deltas into whole lines.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScrollAccumulator {

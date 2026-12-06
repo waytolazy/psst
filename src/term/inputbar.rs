@@ -2,7 +2,7 @@
 //! text in the shell, Shift+Enter inserts a newline, Up/Down on the first/last
 //! line browse a per-pane history, Esc returns focus to the grid.
 
-use super::input::paste_bytes;
+use super::input::{consume_exact, paste_bytes};
 use crate::theme::Theme;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
@@ -135,10 +135,10 @@ impl InputBar {
                 .unwrap_or(self.text.chars().count());
             let (submit, escape, up, down) = ui.input_mut(|i| {
                 (
-                    i.consume_key(Modifiers::NONE, Key::Enter),
-                    i.consume_key(Modifiers::NONE, Key::Escape),
-                    on_first_line(&self.text, cursor) && i.consume_key(Modifiers::NONE, Key::ArrowUp),
-                    on_last_line(&self.text, cursor) && i.consume_key(Modifiers::NONE, Key::ArrowDown),
+                    consume_exact(i, Modifiers::NONE, Key::Enter),
+                    consume_exact(i, Modifiers::NONE, Key::Escape),
+                    on_first_line(&self.text, cursor) && consume_exact(i, Modifiers::NONE, Key::ArrowUp),
+                    on_last_line(&self.text, cursor) && consume_exact(i, Modifiers::NONE, Key::ArrowDown),
                 )
             });
             if submit {

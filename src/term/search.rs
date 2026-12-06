@@ -2,6 +2,7 @@
 //! navigation over the whole scrollback and highlighting of visible matches,
 //! plus the inline search bar UI.
 
+use super::input::consume_exact;
 use crate::theme::Theme;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point, Side};
@@ -131,19 +132,19 @@ impl SearchState {
         &self.visible
     }
 
-    /// Draw the search bar into `ui` (already positioned). Returns the action.
-    pub fn bar_ui(&mut self, ui: &mut egui::Ui, theme: &Theme, font_size: f32) -> SearchAction {
+    /// Draw the search bar into `ui` (already positioned); `field_id` is the
+    /// id of its text field. Returns the action.
+    pub fn bar_ui(&mut self, ui: &mut egui::Ui, field_id: egui::Id, theme: &Theme, font_size: f32) -> SearchAction {
         let mut action = SearchAction::None;
-        let field_id = ui.scope_id().with("terax-term-search-field");
         // Handle keys before the text field so Enter doesn't lose focus.
         let focused = ui.memory(|m| m.has_focus(field_id));
         if focused {
             ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::SHIFT, Key::Enter) {
+                if consume_exact(i, egui::Modifiers::SHIFT, Key::Enter) {
                     action = SearchAction::Newer;
-                } else if i.consume_key(egui::Modifiers::NONE, Key::Enter) {
+                } else if consume_exact(i, egui::Modifiers::NONE, Key::Enter) {
                     action = SearchAction::Older;
-                } else if i.consume_key(egui::Modifiers::NONE, Key::Escape) {
+                } else if consume_exact(i, egui::Modifiers::NONE, Key::Escape) {
                     action = SearchAction::Close;
                 }
             });
@@ -154,7 +155,7 @@ impl SearchState {
             .corner_radius(4)
             .inner_margin(egui::Margin::symmetric(6, 4))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let text_color = if self.invalid || (self.no_match && !self.query.is_empty()) {
                         theme.error.0

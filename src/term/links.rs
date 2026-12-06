@@ -186,7 +186,8 @@ enum StripState {
 
 impl AnsiStripper {
     /// Strip escape sequences from `bytes`, returning the visible text.
-    /// CR and other control characters become newlines/spaces.
+    /// CR/LF become newlines, tabs spaces, backspaces are kept as `\x08`, other
+    /// control characters are dropped.
     pub fn feed(&mut self, bytes: &[u8]) -> String {
         let mut out = std::mem::take(&mut self.carry);
         for &b in bytes {
@@ -195,6 +196,8 @@ impl AnsiStripper {
                     0x1b => self.state = StripState::Esc,
                     b'\n' | b'\r' => out.push(b'\n'),
                     b'\t' => out.push(b' '),
+                    // Backspace is kept so callers can undo erased input.
+                    0x08 => out.push(0x08),
                     0x00..=0x1f | 0x7f => {}
                     _ => out.push(b),
                 },
@@ -269,6 +272,18 @@ pub fn normalize_dev_url(url: &str) -> Option<String> {
     Some(format!("{scheme}://{host}:{port}{path}"))
 }
 
+/// Append `text` to `buf`, letting each backspace erase the previous char
+/// (line editors echo `\b \b` when the user corrects typed text).
+fn apply_backspaces(buf: &mut String, text: &str) {
+    for c in text.chars() {
+        if c == '\x08' {
+            buf.pop();
+        } else {
+            buf.push(c);
+        }
+    }
+}
+
 /// Finds local dev-server URLs in a PTY output stream, robust to escape
 /// sequences and URLs split across reads. Each URL is reported once.
 #[derive(Debug, Default)]
@@ -294,7 +309,7 @@ impl DevServerDetector {
             return Vec::new();
         }
         let mut buf = std::mem::take(&mut self.pending);
-        buf.push_str(&text);
+        apply_backspaces(&mut buf, &text);
         let mut found = Vec::new();
         let candidates = if buf.contains("://") { dev_url_re().find_iter(&buf).collect() } else { Vec::new() };
         for m in candidates {
@@ -399,6 +414,7 @@ mod tests {
         assert_eq!(s.feed(&[b'x', e[0]]), "x");
         assert_eq!(s.feed(&[e[1], b'y']), "éy");
         assert_eq!(s.feed(b"\x1b(Bz\tq"), "z q");
+        assert_eq!(s.feed(b"ab\x08c\x07"), "ab\x08c");
     }
 
     #[test]
@@ -424,5 +440,11 @@ mod tests {
         // Non-local URLs are ignored.
         assert!(d.feed(b"https://example.com:443/x\n").is_empty());
         assert_eq!(d.feed(b"http://127.0.0.1:8000.\n"), vec!["http://127.0.0.1:8000".to_string()]);
+        // Too many port digits: not a URL.
+        assert!(d.feed(b"http://localhost:300000 x\n").is_empty());
+        // Typing with a correction (readline echoes "\b \b").
+        assert!(d.feed(b"http://localhost:40").is_empty());
+        assert!(d.feed(b"\x08 \x08").is_empty());
+        assert_eq!(d.feed(b"1 \n"), vec!["http://localhost:41".to_string()]);
     }
 }
