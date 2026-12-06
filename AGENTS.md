@@ -18,6 +18,12 @@ Modules never call each other for app-level actions. They push an `AppCommand` v
 
 ## Hard rules
 
+0. **Rust only.** All product code, tests and dev tools are Rust (dev tools go in
+   `examples/` or `tests/`). No Python or any other language, not even for throwaway
+   file editing: use the edit/write tools. The only exceptions are the shell-integration
+   scripts injected into the user's shell (zsh/bash/fish/PowerShell, which must be
+   written in those shells' languages) and thin `scripts/*.sh` wrappers around cargo.
+
 1. **Stay in your lane.** Only edit the files your task says you own. Do not edit
    `app.rs`, `workspace.rs`, `bus.rs`, `lib.rs`, `main.rs` or other modules. If you
    need a contract change, keep your module compiling against the current contract
