@@ -1,0 +1,64 @@
+[package]
+name = "terax-rs"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Terax-RS: a terminal-first dev workspace written entirely in Rust"
+license = "MIT OR Apache-2.0"
+default-run = "terax"
+
+[lib]
+name = "terax"
+path = "src/lib.rs"
+
+[[bin]]
+name = "terax"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "x11", "wayland"] }
+egui = "0.38"
+egui_extras = { version = "0.38", features = ["image", "file"] }
+egui-phosphor = "0.15"
+egui_commonmark = { version = "0.27", features = ["better_syntax_highlighting"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
+alacritty_terminal = "0.26"
+portable-pty = "0.9"
+syntect = { version = "5.3", default-features = false, features = ["default-fancy"] }
+notify = "8"
+ignore = "0.4"
+fuzzy-matcher = "0.3"
+arboard = "3"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+dirs = "6"
+anyhow = "1"
+log = "0.4"
+env_logger = "0.11"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
+regex = "1"
+similar = "2"
+open = "5"
+which = "7"
+lsp-types = "0.97"
+url = "2"
+raw-window-handle = "0.6"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+wry = "0.53"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+strip = true
