@@ -1,27 +1,26 @@
 #!/usr/bin/env bash
-# Headless screenshot: scripts/shot.sh out.png [seconds] [xdotool commands...]
-# Runs target/debug/terax under Xvfb, waits, optionally sends keys, captures.
+# Headless screenshot: scripts/shot.sh out.png [seconds] ['xdotool cmd' ...]
+# Runs target/debug/terax under Xvfb, waits, optionally sends input, captures a PNG.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 OUT=${1:-/tmp/terax.png}; WAIT=${2:-4}; shift 2 || true
-DISP=:$((90 + RANDOM % 400))
+cargo build -q --example xwd2png
 export TERAX_CONFIG_DIR=${TERAX_CONFIG_DIR:-$(mktemp -d)}
-Xvfb $DISP -screen 0 1400x900x24 >/dev/null 2>&1 & XPID=$!
-trap 'kill $APID $XPID 2>/dev/null || true' EXIT
-sleep 0.5
+
+# Let Xvfb pick a free display number (no collisions between parallel runs).
+FD_FILE=$(mktemp)
+Xvfb -displayfd 3 -screen 0 1400x900x24 3>"$FD_FILE" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 50); do [ -s "$FD_FILE" ] && break; sleep 0.1; done
+DISP=:$(tr -d '\n' < "$FD_FILE"); rm -f "$FD_FILE"
+trap 'kill ${APID:-} $XPID 2>/dev/null || true' EXIT
+
 DISPLAY=$DISP WAYLAND_DISPLAY= WGPU_BACKEND=${WGPU_BACKEND:-gl} ${TERAX_BIN:-target/debug/terax} ${TERAX_ARGS:-} >/tmp/terax-shot.log 2>&1 & APID=$!
 sleep "$WAIT"
+DISPLAY=$DISP xdotool search --name Terax windowfocus >/dev/null 2>&1 || true
 for c in "$@"; do DISPLAY=$DISP bash -c "$c"; sleep 0.8; done
-DISPLAY=$DISP xwd -root -silent > /tmp/terax-shot.xwd
-python3 - "$OUT" <<'PY'
-import sys
-import struct
-from PIL import Image
-d=open('/tmp/terax-shot.xwd','rb').read()
-h=struct.unpack('>25I',d[:100])
-hsize,w,ht,bo,bpp,bpl,ncol=h[0],h[4],h[5],h[7],h[11],h[12],h[19]
-off=hsize+ncol*12
-raw=d[off:off+bpl*ht]
-mode='BGRX' if bo==0 else 'XRGB'
-Image.frombytes('RGB',(w,ht),raw,'raw',mode,bpl).save(sys.argv[1])
-PY
+
+XWD=$(mktemp)
+DISPLAY=$DISP xwd -root -silent > "$XWD"
+target/debug/examples/xwd2png "$XWD" "$OUT"
+rm -f "$XWD"
 echo "saved $OUT"
