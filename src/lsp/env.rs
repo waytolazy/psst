@@ -322,10 +322,19 @@ mod tests {
             "good",
             "echo 'Welcome!'; PATH=\"/custom/bin:/usr/bin:/bin\"; eval \"$4\"; echo; echo bye",
         );
-        assert_eq!(
-            probe_shell_path(&good, Duration::from_secs(10)),
-            Some(OsString::from("/custom/bin:/usr/bin:/bin"))
-        );
+        // Executing a file right after writing it can fail with ETXTBSY when
+        // another test thread forks at the same moment (the child briefly
+        // inherits the write handle). Retry a few times; real shells are never
+        // freshly written.
+        let mut probed = None;
+        for _ in 0..20 {
+            probed = probe_shell_path(&good, Duration::from_secs(10));
+            if probed.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(probed, Some(OsString::from("/custom/bin:/usr/bin:/bin")));
         // Prints nothing useful.
         let mute = fake_shell("mute", "exit 3");
         assert_eq!(probe_shell_path(&mute, Duration::from_secs(10)), None);

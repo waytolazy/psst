@@ -1,6 +1,6 @@
-//! Font setup: egui defaults + Phosphor icons + optional custom monospace font
-//! + fallbacks to the OS's own fonts for CJK, symbols and emoji (egui's
-//! bundled fonts only cover Latin/Greek/Cyrillic).
+//! Font setup: egui defaults, Phosphor icons, an optional custom monospace
+//! font, and fallbacks to the OS's own fonts for CJK, symbols and emoji
+//! (egui's bundled fonts only cover Latin/Greek/Cyrillic).
 
 use crate::settings::Settings;
 use egui::{FontData, FontDefinitions, FontFamily};

@@ -62,6 +62,8 @@ wry = { version = "0.53", features = ["devtools"] }
 winresource = "0.1"
 
 [dev-dependencies]
+# preview tests: reserve a port with a bound, non-listening socket (deterministic "closed port")
+socket2 = "0.6"
 tempfile = "3"
 
 # lsp: end-to-end test against a fake language server, which is the test

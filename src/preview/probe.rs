@@ -182,10 +182,30 @@ mod tests {
         Target { host: "127.0.0.1".into(), port }
     }
 
-    /// A port that was just free (nothing listens on it any more).
-    fn closed_port() -> u16 {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        l.local_addr().unwrap().port()
+    /// A port held by a bound but *not listening* socket: connections to it
+    /// are refused, and (unlike a merely freed port) no test running in
+    /// parallel can grab it while the guard lives.
+    struct ClosedPort {
+        _socket: socket2::Socket,
+        port: u16,
+    }
+
+    fn try_reserve(port: u16) -> Option<ClosedPort> {
+        use socket2::{Domain, Socket, Type};
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).ok()?;
+        socket.set_reuse_address(true).ok()?;
+        let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
+        socket.bind(&addr.into()).ok()?;
+        let port = socket.local_addr().ok()?.as_socket()?.port();
+        Some(ClosedPort { _socket: socket, port })
+    }
+
+    fn reserve(port: u16) -> ClosedPort {
+        try_reserve(port).expect("reserve a local port")
+    }
+
+    fn closed_port() -> ClosedPort {
+        reserve(0)
     }
 
     fn wait_for_verdict(probe: &mut Probe, ctx: &egui::Context) -> Reach {
@@ -212,7 +232,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert!(tcp_reachable(&local(port), Duration::from_secs(2)));
         drop(listener);
-        assert!(!tcp_reachable(&local(port), Duration::from_millis(300)));
+        let closed = closed_port();
+        assert!(!tcp_reachable(&local(closed.port), Duration::from_millis(300)));
     }
 
     #[test]
@@ -247,7 +268,8 @@ mod tests {
         assert_eq!(p.poll(&ctx), None);
         assert!(!p.in_flight);
 
-        p.set_target(Some(local(closed_port())));
+        let closed = closed_port();
+        p.set_target(Some(local(closed.port)));
         assert_eq!(p.status(), Reach::Unknown, "a new target is unknown until checked");
         assert_eq!(wait_for_verdict(&mut p, &ctx), Reach::Down);
 
@@ -261,21 +283,30 @@ mod tests {
     #[test]
     fn recheck_keeps_status_but_ignores_stale_answers() {
         let ctx = egui::Context::default();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let mut p = Probe::new(Some(local(port)));
-        assert_eq!(wait_for_verdict(&mut p, &ctx), Reach::Up);
+        for _ in 0..20 {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let mut p = Probe::new(Some(local(port)));
+            assert_eq!(wait_for_verdict(&mut p, &ctx), Reach::Up);
 
-        drop(listener);
-        p.recheck();
-        assert_eq!(p.status(), Reach::Up, "status is kept until the new answer arrives");
-        assert_eq!(wait_for_verdict(&mut p, &ctx), Reach::Down);
+            drop(listener);
+            // Hold the freed port so a parallel test can't start listening on
+            // it. If it can't be re-bound (already taken, or still held by the
+            // kernel), the setup is inconclusive: try again with a new port.
+            let Some(_closed) = try_reserve(port) else { continue };
+            p.recheck();
+            assert_eq!(p.status(), Reach::Up, "status is kept until the new answer arrives");
+            assert_eq!(wait_for_verdict(&mut p, &ctx), Reach::Down);
+            return;
+        }
+        panic!("could not reserve a freed port in 20 attempts");
     }
 
     #[test]
     fn worker_stops_when_probe_is_dropped() {
         let ctx = egui::Context::default();
-        let mut p = Probe::new(Some(local(closed_port())));
+        let closed = closed_port();
+        let mut p = Probe::new(Some(local(closed.port)));
         wait_for_verdict(&mut p, &ctx);
         let results = p.worker.as_ref().unwrap().results.clone();
         drop(p);

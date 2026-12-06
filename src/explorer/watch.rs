@@ -341,10 +341,18 @@ struct Worker {
     watched: HashMap<PathBuf, PathBuf>,
     routing: Arc<Mutex<Routing>>,
     warned: bool,
+    /// Where "re-read these folders" events go (see `apply`).
+    inbox: Arc<Mutex<Inbox>>,
+    waker: Waker,
+    /// Folders that failed to be watched and were already reported once, so a
+    /// folder that stays missing doesn't cause a re-read loop.
+    reported_unwatchable: HashSet<PathBuf>,
 }
 
 fn run(commands: Receiver<Command>, inbox: Arc<Mutex<Inbox>>, waker: Waker) {
     let routing = Arc::new(Mutex::new(Routing::default()));
+    let worker_inbox = inbox.clone();
+    let worker_waker = waker.clone();
     let handler = {
         let routing = routing.clone();
         move |res: notify::Result<notify::Event>| {
@@ -372,7 +380,15 @@ fn run(commands: Receiver<Command>, inbox: Arc<Mutex<Inbox>>, waker: Waker) {
             None
         }
     };
-    let mut worker = Worker { watcher, watched: HashMap::new(), routing, warned: false };
+    let mut worker = Worker {
+        watcher,
+        watched: HashMap::new(),
+        routing,
+        warned: false,
+        inbox: worker_inbox,
+        waker: worker_waker,
+        reported_unwatchable: HashSet::new(),
+    };
 
     // Ends when the `FsWatcher` and all `Releaser`s are dropped.
     while let Ok(mut cmd) = commands.recv() {
@@ -443,22 +459,42 @@ impl Worker {
             // Fails if the folder is already gone; nothing to do about it.
             let _ = paths.remove(p);
         }
+        // Folders to re-read once their watch is live: anything that changed
+        // between their listing and now produced no event.
+        let mut reread = Vec::new();
         for p in add {
             match paths.add(p, RecursiveMode::NonRecursive) {
                 Ok(()) => {
                     let real = simplify(p.canonicalize().unwrap_or_else(|_| p.clone()));
                     self.watched.insert(p.clone(), real);
+                    self.reported_unwatchable.remove(p);
+                    reread.push(p.clone());
                 }
-                // Typically the folder vanished, or the OS watch limit was hit.
-                Err(e) if !self.warned => {
-                    self.warned = true;
-                    log::warn!("explorer: cannot watch {}: {e}", p.display());
+                // Typically the folder vanished (e.g. renamed away right after
+                // it was listed) or the OS watch limit was hit. Re-read it once
+                // so a vanished folder shows its error state; never again until
+                // it becomes watchable, so a missing folder can't cause a loop.
+                Err(e) => {
+                    if self.reported_unwatchable.insert(p.clone()) {
+                        reread.push(p.clone());
+                    }
+                    if !self.warned {
+                        self.warned = true;
+                        log::warn!("explorer: cannot watch {}: {e}", p.display());
+                    } else {
+                        log::debug!("explorer: cannot watch {}: {e}", p.display());
+                    }
                 }
-                Err(e) => log::debug!("explorer: cannot watch {}: {e}", p.display()),
             }
         }
         if let Err(e) = paths.commit() {
             log::debug!("explorer: updating watches failed: {e}");
+        }
+        if !reread.is_empty() {
+            let ev = WatchEvent { paths: reread, structural: true, ..Default::default() };
+            if self.inbox.lock().absorb(ev) {
+                self.waker.wake();
+            }
         }
     }
 }
