@@ -5,7 +5,7 @@ fn main() -> eframe::Result<()> {
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).ok();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Psst")
+        .with_title(psst::APP_NAME)
         .with_app_id("psst")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([480.0, 320.0]);

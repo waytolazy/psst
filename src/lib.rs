@@ -1,4 +1,7 @@
-//! Psst: terminal-first dev workspace, 100% Rust.
+//! psst...: terminal-first dev workspace, 100% Rust.
+
+/// The app's display name: window title, dock, about screen, empty state.
+pub const APP_NAME: &str = "psst...";
 
 pub mod agents;
 pub mod app;

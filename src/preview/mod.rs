@@ -504,19 +504,19 @@ fn status_color(t: &Theme, status: Reach) -> egui::Color32 {
     }
 }
 
-/// Filled dot = running, ring = not (yet known to be) reachable. Painted
-/// rather than typeset so it does not depend on the font having the glyph.
+/// Filled square = running, outline = not (yet known to be) reachable.
+/// Painted rather than typeset so it does not depend on the font having the glyph.
 fn paint_status_dot(painter: &egui::Painter, center: egui::Pos2, t: &Theme, status: Reach) {
-    const RADIUS: f32 = 3.5;
+    const SIZE: f32 = 7.0;
     let color = status_color(t, status);
     if status == Reach::Up {
-        painter.circle_filled(center, RADIUS, color);
+        crate::theme::marker(painter, center, SIZE, color);
     } else {
-        painter.circle_stroke(center, RADIUS - 0.5, Stroke::new(1.0, color));
+        crate::theme::marker_outline(painter, center, SIZE, egui::Color32::TRANSPARENT, Stroke::new(1.0, color));
     }
 }
 
-/// "● running" / "○ not reachable", as one centered item.
+/// "■ running" / "□ not reachable", as one centered item.
 fn status_line(ui: &mut egui::Ui, t: &Theme, status: Reach) {
     const DOT: f32 = 14.0;
     let text = match status {

@@ -2,8 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Psst</string>
-  <key>CFBundleDisplayName</key><string>Psst</string>
+  <key>CFBundleName</key><string>psst...</string>
+  <key>CFBundleDisplayName</key><string>psst...</string>
   <key>CFBundleIdentifier</key><string>dev.psst.app</string>
   <key>CFBundleExecutable</key><string>psst</string>
   <key>CFBundleIconFile</key><string>psst</string>

@@ -178,7 +178,7 @@ impl Explorer {
                 }
             });
             if self.jobs_running > 0 {
-                ui.add(egui::Spinner::new().size(11.0).color(theme.text_dim.0));
+                crate::theme::busy_marker(ui, 11.0, theme.text_dim.0);
                 ui.add_space(4.0);
             }
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

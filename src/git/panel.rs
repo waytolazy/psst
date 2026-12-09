@@ -596,7 +596,7 @@ impl GitPanel {
                 if icon_button(ui, theme, icon::ARROW_CLOCKWISE, "Refresh", true).clicked() {
                     actions.push(UiAction::Refresh);
                 }
-                if icon_button(ui, theme, icon::GIT_COMMIT, "Show history", true).clicked() {
+                if icon_button(ui, theme, icon::TREE_STRUCTURE, "Show history", true).clicked() {
                     actions.push(UiAction::Cmd(AppCommand::OpenGitHistory));
                 }
                 if let Some((op, _)) = &self.op {
@@ -809,13 +809,13 @@ impl GitPanel {
         };
         let reserved = 18.0 + 34.0 + if hovered { n_actions * 20.0 + 6.0 } else { 0.0 };
         let tw = paint_text_clipped(ui, Pos2::new(rect.left() + 18.0, cy), &title, FontId::proportional(11.0), theme.text_dim.0, rect.width() - reserved);
-        // Count pill.
+        // Count badge.
         let ctext = count.to_string();
         let cx = rect.left() + 18.0 + tw + 8.0;
         let galley = ui.painter().layout_no_wrap(ctext, FontId::proportional(10.0), theme.text_dim.0);
         let pill = Rect::from_min_size(Pos2::new(cx, cy - 7.0), Vec2::new(galley.size().x + 10.0, 14.0));
         if pill.right() < rect.right() - 4.0 {
-            ui.painter().rect_stroke(pill, 7.0, Stroke::new(1.0, theme.border.0), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(pill, crate::theme::radius::SMALL, Stroke::new(1.0, theme.border.0), egui::StrokeKind::Inside);
             ui.painter().galley(pill.center() - galley.size() / 2.0, galley, theme.text_dim.0);
         }
 

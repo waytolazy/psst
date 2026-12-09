@@ -50,6 +50,9 @@ Modules never call each other for app-level actions. They push an `AppCommand` v
    `surface_active`, `border`, `text`, `text_dim`, `text_faint`, `accent`, `selection`,
    `error`, `warning`, `success`, `info`, `term_*`, `ansi`). Keep it minimal and crisp:
    1px borders, small radii, no shadows, no gradients.
+   **No circles or pills anywhere:** only rounded squares and rounded rectangles.
+   Take radii from `theme::radius`, draw dots/status/badges with `theme::marker`
+   / `theme::marker_outline`, and never call `circle_*` or use circle glyphs.
 9. **Tests:** write unit tests for all logic (parsers, encoders, state machines).
    Factor logic into pure functions so it can be tested without a GUI. Tests that need
    unix tools must be `#[cfg(unix)]`. Run `cargo test` (all must pass).

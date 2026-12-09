@@ -85,10 +85,11 @@ pub fn switch(ui: &mut Ui, t: &Theme, on: &mut bool) -> bool {
         let track = t.surface_active.0.lerp_to_gamma(t.accent.0, how_on);
         let knob = t.text_dim.0.lerp_to_gamma(t.bg.0, how_on);
         let outline = if response.has_focus() || response.hovered() { t.text_dim.0 } else { t.border.0 };
-        let radius = rect.height() / 2.0;
-        ui.painter().rect(rect, radius, track, Stroke::new(1.0, outline), StrokeKind::Inside);
-        let x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
-        ui.painter().circle_filled(egui::pos2(x, rect.center().y), radius - 4.0, knob);
+        // A rounded rectangle with a rounded-square knob: no pills, no circles.
+        ui.painter().rect(rect, crate::theme::radius::SMALL + 1, track, Stroke::new(1.0, outline), StrokeKind::Inside);
+        let half = rect.height() / 2.0;
+        let x = egui::lerp((rect.left() + half)..=(rect.right() - half), how_on);
+        crate::theme::marker(ui.painter(), egui::pos2(x, rect.center().y), rect.height() - 8.0, knob);
     }
     response.changed()
 }
@@ -143,7 +144,7 @@ pub fn deferred_slider(
     let mut shown = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(*value);
     // Right-to-left row: the slider sits at the far right, its readout left of it.
     let slider = egui::Slider::new(&mut shown, range).step_by(f64::from(step)).show_value(false).trailing_fill(true);
-    let response = ui.add(slider);
+    let response = crate::theme::slider(ui, slider);
     ui.label(RichText::new(format(shown)).color(t.text_dim.0));
 
     let released = response.drag_stopped() || (response.changed() && !response.dragged());

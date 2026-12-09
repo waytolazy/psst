@@ -645,11 +645,12 @@ impl Theme {
         w.open.fg_stroke = Stroke::new(1.0, c(self.text));
 
         for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-            wv.corner_radius = 4.into();
+            wv.corner_radius = radius::MEDIUM.into();
             wv.expansion = 0.0;
         }
-        v.window_corner_radius = 8.into();
-        v.menu_corner_radius = 6.into();
+        v.window_corner_radius = radius::XLARGE.into();
+        v.menu_corner_radius = radius::LARGE.into();
+        v.handle_shape = egui::style::HandleShape::Rect { aspect_ratio: 0.75 };
 
         // Both of egui's style slots get the same visuals and the "dark" slot
         // stays the active one even for light themes. egui keeps a whole
@@ -659,6 +660,64 @@ impl Theme {
         ctx.set_visuals_of(egui::Theme::Light, v);
         ctx.set_theme(egui::ThemePreference::Dark);
     }
+}
+
+/// Corner radii. Psst never draws circles: every shape is a rounded square or
+/// a rounded rectangle, with its radius taken from this scale.
+pub mod radius {
+    /// Badges, close buttons, chips.
+    pub const SMALL: u8 = 4;
+    /// Buttons, inputs, toasts.
+    pub const MEDIUM: u8 = 6;
+    /// Tabs, menus, the + button.
+    pub const LARGE: u8 = 8;
+    /// Windows, dialogs, cards.
+    pub const XLARGE: u8 = 10;
+}
+
+/// Corner radius for a shape `size` points across its short side (markers,
+/// scrollbar thumbs): clearly rounded, never a circle or a pill.
+pub fn soft_radius(size: f32) -> f32 {
+    (size * 0.28).max(1.0)
+}
+
+/// Adds `slider` with a thin, slightly rounded rail and a rounded-rectangle
+/// handle. egui rounds both with the widget radius, which turns them into a
+/// pill and an oval at slider sizes.
+pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> egui::Response {
+    const RAIL: f32 = 6.0;
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_rail_height = RAIL;
+        let w = &mut ui.visuals_mut().widgets;
+        for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+            wv.corner_radius = soft_radius(RAIL).into();
+        }
+        ui.add(slider)
+    })
+    .inner
+}
+
+/// A filled rounded-square marker (status, attention, dirty, graph node),
+/// `size` points wide, centered on `center`.
+pub fn marker(painter: &egui::Painter, center: egui::Pos2, size: f32, fill: Color32) {
+    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    painter.rect_filled(rect, soft_radius(size), fill);
+}
+
+/// A rounded-square marker outline, the "off" twin of [`marker`].
+pub fn marker_outline(painter: &egui::Painter, center: egui::Pos2, size: f32, fill: Color32, stroke: egui::Stroke) {
+    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    painter.rect(rect, soft_radius(size), fill, stroke, egui::StrokeKind::Inside);
+}
+
+/// A busy indicator: a pulsing rounded square (egui's spinner is a circle).
+pub fn busy_marker(ui: &mut egui::Ui, size: f32, color: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(egui::Vec2::splat(size), egui::Sense::hover());
+    let time = ui.input(|i| i.time) as f32;
+    let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (time * 5.0).sin());
+    marker(ui.painter(), rect.center(), size * 0.75, color.gamma_multiply(pulse));
+    ui.ctx().request_repaint();
+    resp
 }
 
 /// Largest accepted background blur radius, in pixels.
@@ -863,6 +922,15 @@ mod tests {
         let t = Theme { background_opacity: f32::INFINITY, background_blur: 1e9, ..Theme::oled() }.sanitized();
         assert_eq!(t.background_opacity, 0.25);
         assert_eq!(t.background_blur, MAX_BACKGROUND_BLUR);
+    }
+
+    #[test]
+    fn markers_are_squares_not_circles() {
+        for size in [4.0, 6.0, 7.0, 8.0, 12.0] {
+            assert!(soft_radius(size) < size / 2.0 - 0.5, "{size}");
+            // Slider radii are stored as whole points.
+            assert!(egui::CornerRadius::from(soft_radius(size)).nw as f32 <= size / 2.0 - 0.5, "{size}");
+        }
     }
 
     #[test]

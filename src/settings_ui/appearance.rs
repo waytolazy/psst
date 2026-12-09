@@ -430,7 +430,7 @@ impl SettingsWindow {
         ui.add_enabled_ui(theme.background_image.is_some(), |ui| {
             row(ui, t, "Opacity", "How strongly the image shows through.", |ui| {
                 let slider = egui::Slider::new(&mut theme.background_opacity, 0.0..=1.0).show_value(false).trailing_fill(true);
-                ui.add(slider);
+                crate::theme::slider(ui, slider);
                 ui.label(RichText::new(format!("{:.0}%", theme.background_opacity * 100.0)).color(t.text_dim.0));
             });
             row(ui, t, "Blur", "Softens the image. Applied when you let go.", |ui| {

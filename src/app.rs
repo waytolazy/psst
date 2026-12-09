@@ -918,7 +918,8 @@ impl PsstApp {
         }
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_space(crate::titlebar::leading_inset(ui.ctx().zoom_factor()));
+            #[cfg(target_os = "macos")]
+            crate::titlebar::window_controls(ui, &t);
             let ws = &self.space().ws;
             let compact = ws.tabs.len() > 8;
             egui::ScrollArea::horizontal()
@@ -955,7 +956,8 @@ impl PsstApp {
                             let label = ws.tab_title(i);
                             let mut text = format!("{}  {}", label.icon, label.title);
                             if label.attention {
-                                text.push_str("  •");
+                                text.push_str("  ");
+                                text.push_str(icon::SQUARE);
                             }
                             let active = i == ws.active_tab;
                             let color = if active { t.text.0 } else { t.text_dim.0 };
@@ -976,7 +978,7 @@ impl PsstApp {
                 .add(
                     egui::Button::new(RichText::new(icon::PLUS).size(15.0).color(t.text_dim.0))
                         .fill(t.surface.0)
-                        .corner_radius(14.0)
+                        .corner_radius(crate::theme::radius::LARGE)
                         .min_size(Vec2::splat(28.0)),
                 )
                 .on_hover_text("New tab");
@@ -1045,7 +1047,7 @@ impl PsstApp {
         if item(ui, icon::GLOBE, "Preview", "").clicked() {
             self.preview_prompt = Some("http://localhost:3000".into());
         }
-        if item(ui, icon::GIT_COMMIT, "Git Graph", "").clicked() {
+        if item(ui, icon::TREE_STRUCTURE, "Git Graph", "").clicked() {
             self.cmds.push(AppCommand::OpenGitHistory);
         }
         if self.profiles.len() > 1 {
@@ -1206,8 +1208,11 @@ impl PsstApp {
                     let n = self.git.change_count();
                     if n > 0 {
                         let c = r.rect.right_bottom() - Vec2::new(4.0, 4.0);
-                        ui.painter().circle_filled(c, 7.0, t.text.0);
-                        ui.painter().text(c, egui::Align2::CENTER_CENTER, if n > 99 { "99".into() } else { n.to_string() }, egui::FontId::proportional(9.0), t.bg.0);
+                        let text = if n > 99 { "99+".to_string() } else { n.to_string() };
+                        let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(9.0), t.bg.0);
+                        let badge = egui::Rect::from_center_size(c, Vec2::new((galley.size().x + 6.0).max(14.0), 13.0));
+                        ui.painter().rect(badge, crate::theme::radius::SMALL, t.text.0, Stroke::new(1.5, t.pane_fill(t.panel)), egui::StrokeKind::Outside);
+                        ui.painter().galley(badge.center() - galley.size() / 2.0, galley, t.bg.0);
                     }
                 }
                 if r.clicked() {
@@ -1225,7 +1230,7 @@ impl PsstApp {
                 ui.add_space(8.0);
             }
             if ui
-                .add(egui::Button::new(RichText::new(icon::GIT_COMMIT).size(20.0).color(t.text_faint.0)).frame(false))
+                .add(egui::Button::new(RichText::new(icon::TREE_STRUCTURE).size(20.0).color(t.text_faint.0)).frame(false))
                 .on_hover_text("Git history")
                 .clicked()
             {
@@ -1307,7 +1312,7 @@ impl PsstApp {
         let t = self.theme.clone();
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(10.0));
-            ui.label(RichText::new("psst").size(32.0).color(t.text.0));
+            ui.label(RichText::new(crate::APP_NAME).size(32.0).color(t.text.0));
             ui.add_space(14.0);
             let p = primary();
             let rows = [
@@ -1353,11 +1358,12 @@ impl PsstApp {
                     egui::Frame::new()
                         .fill(t.panel.0)
                         .stroke(Stroke::new(1.0, t.border.0))
-                        .corner_radius(6)
+                        .corner_radius(crate::theme::radius::MEDIUM)
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new(icon::CIRCLE).color(accent).size(9.0));
+                                let (mark, _) = ui.allocate_exact_size(Vec2::splat(9.0), Sense::hover());
+                                crate::theme::marker(ui.painter(), mark.center(), 7.0, accent);
                                 ui.add(egui::Label::new(RichText::new(&toast.text).color(t.text.0)).wrap());
                                 if let Some((label, cmd)) = &toast.action {
                                     if ui.button(label).clicked() {
@@ -1591,11 +1597,11 @@ fn tab_button(
     if active || hovered {
         let fill = if active { t.surface_active.0 } else { t.surface.0 };
         let stroke = if active { Stroke::new(1.0, t.border.0) } else { Stroke::NONE };
-        ui.painter().rect(rect, 8.0, fill, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(rect, crate::theme::radius::LARGE, fill, stroke, egui::StrokeKind::Inside);
     }
-    // Attention: a bright dot at the left edge (bell / agent waiting).
+    // Attention: a bright marker at the left edge (bell / agent waiting).
     let lead = if tab.attention {
-        ui.painter().circle_filled(egui::pos2(rect.left() + 8.0, rect.center().y), 3.0, t.accent.0);
+        crate::theme::marker(ui.painter(), egui::pos2(rect.left() + 8.0, rect.center().y), 6.0, t.accent.0);
         16.0
     } else {
         10.0
@@ -1609,10 +1615,10 @@ fn tab_button(
     let close_rect = egui::Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), Vec2::splat(16.0));
     let close_resp = ui.interact(close_rect, ui.scope_id().with(("tab-close", index)), Sense::click());
     if close_resp.hovered() {
-        ui.painter().rect_filled(close_rect, 3.0, t.surface_active.0);
+        ui.painter().rect_filled(close_rect, crate::theme::radius::SMALL, t.surface_active.0);
     }
     if dirty && !close_resp.hovered() && !hovered {
-        ui.painter().circle_filled(close_rect.center(), 3.5, t.text.0);
+        crate::theme::marker(ui.painter(), close_rect.center(), 7.0, t.text.0);
     } else if hovered || active {
         ui.painter().text(close_rect.center(), egui::Align2::CENTER_CENTER, icon::X, egui::FontId::proportional(11.0), t.text_dim.0);
     }
@@ -1716,8 +1722,7 @@ impl eframe::App for PsstApp {
         let t = self.theme.clone();
         let bar = |fill| egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(8, 0));
 
-        // The bar is in egui points (scaled by the UI zoom); AppKit wants native points.
-        crate::titlebar::place_traffic_lights(frame, crate::titlebar::BAR_HEIGHT * ctx.zoom_factor());
+        crate::titlebar::hide_traffic_lights(frame);
         egui::Panel::top("tabbar")
             .exact_size(crate::titlebar::BAR_HEIGHT)
             .frame(bar(t.pane_fill(t.panel)))

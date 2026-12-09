@@ -620,7 +620,7 @@ impl EditorPane {
                     if e + w > 0 {
                         let r = ui.add(
                             egui::Button::new(
-                                RichText::new(format!("{} {e}  {} {w}", icon::X_CIRCLE, icon::WARNING))
+                                RichText::new(format!("{} {e}  {} {w}", icon::X_SQUARE, icon::WARNING))
                                     .size(11.5)
                                     .color(if e > 0 { t.error.0 } else { t.warning.0 }),
                             )

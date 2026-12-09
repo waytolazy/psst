@@ -256,7 +256,7 @@ impl Launcher {
         let frame = egui::Frame::new()
             .fill(theme.panel.0)
             .stroke(Stroke::new(1.0, theme.border.0))
-            .corner_radius(10)
+            .corner_radius(crate::theme::radius::XLARGE)
             .inner_margin(0);
         let modal = egui::Modal::new(egui::Id::unique("agent-launcher"))
             .frame(frame)
@@ -370,19 +370,19 @@ impl Launcher {
                     t.text_faint.0,
                 );
                 p.galley(rect.left_center() + Vec2::new(46.0, 1.0), cmd_galley, t.text_faint.0);
-                // Installed status dot.
+                // Installed status marker.
                 let dot = rect.right_center() - Vec2::new(18.0, 0.0);
                 let tip = match self.probe.status(&program) {
                     None => {
-                        p.circle_stroke(dot, 3.5, Stroke::new(1.0, t.text_faint.0));
+                        crate::theme::marker_outline(p, dot, 7.0, Color32::TRANSPARENT, Stroke::new(1.0, t.text_faint.0));
                         "Checking…".to_string()
                     }
                     Some(Some(path)) => {
-                        p.circle_filled(dot, 3.5, t.text.0);
+                        crate::theme::marker(p, dot, 7.0, t.text.0);
                         format!("Installed: {}", path.display())
                     }
                     Some(None) => {
-                        p.circle_stroke(dot, 3.5, Stroke::new(1.0, t.text_faint.0));
+                        crate::theme::marker_outline(p, dot, 7.0, Color32::TRANSPARENT, Stroke::new(1.0, t.text_faint.0));
                         p.line_segment([dot - Vec2::splat(2.5), dot + Vec2::splat(2.5)], Stroke::new(1.0, t.text_faint.0));
                         format!("`{program}` was not found on PATH")
                     }
@@ -407,7 +407,7 @@ impl Launcher {
             let step = |ui: &mut egui::Ui, glyph: &str, enabled: bool| {
                 ui.add_enabled(
                     enabled,
-                    egui::Button::new(RichText::new(glyph).size(14.0)).min_size(Vec2::splat(28.0)).corner_radius(6),
+                    egui::Button::new(RichText::new(glyph).size(14.0)).min_size(Vec2::splat(28.0)).corner_radius(crate::theme::radius::MEDIUM),
                 )
                 .clicked()
             };
@@ -424,7 +424,7 @@ impl Launcher {
             ui.add_space(6.0);
             let mut n = self.count as u32;
             ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(60.0);
-            if ui.add(egui::Slider::new(&mut n, 1..=MAX_INSTANCES as u32).show_value(false)).changed() {
+            if crate::theme::slider(ui, egui::Slider::new(&mut n, 1..=MAX_INSTANCES as u32).show_value(false)).changed() {
                 self.set_count(n as usize);
             }
         });
@@ -436,7 +436,7 @@ impl Launcher {
                 let b = egui::Button::new(txt)
                     .fill(if on { t.accent.0 } else { t.surface.0 })
                     .stroke(Stroke::new(1.0, if on { t.accent.0 } else { t.border.0 }))
-                    .corner_radius(10)
+                    .corner_radius(crate::theme::radius::SMALL)
                     .min_size(Vec2::new(34.0, 20.0));
                 if ui.add(b).clicked() {
                     self.set_count(q);
@@ -456,10 +456,11 @@ impl Launcher {
                 let on = effective == a;
                 let (rect, resp) = ui.allocate_exact_size(Vec2::new(half, 30.0), if enabled { Sense::click() } else { Sense::hover() });
                 let left = a == Arrangement::Grid;
+                let r = crate::theme::radius::MEDIUM;
                 let cr = if left {
-                    egui::CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 }
+                    egui::CornerRadius { nw: r, sw: r, ne: 0, se: 0 }
                 } else {
-                    egui::CornerRadius { nw: 0, sw: 0, ne: 6, se: 6 }
+                    egui::CornerRadius { nw: 0, sw: 0, ne: r, se: r }
                 };
                 let p = ui.painter();
                 p.rect(rect, cr, if on { t.surface_active.0 } else { t.bg.0 }, Stroke::new(1.0, if on { t.text_faint.0 } else { t.border.0 }), egui::StrokeKind::Inside);
@@ -550,7 +551,7 @@ impl Launcher {
                     let label = format!("{}   Launch {} \u{00d7} {}", icon::PLAY, self.count, agent.label);
                     let b = egui::Button::new(RichText::new(label).strong().color(t.bg.0))
                         .fill(t.accent.0)
-                        .corner_radius(6)
+                        .corner_radius(crate::theme::radius::MEDIUM)
                         .min_size(Vec2::new(150.0, 30.0));
                     if ui.add_enabled(valid, b).clicked() {
                         *launch = true;

@@ -541,9 +541,9 @@ impl GitHistoryView {
         let c = Pos2::new(x(row.col), cy);
         let color = Self::lane_color(theme, row.col, row.on_head);
         if merge {
-            painter.circle(c, 3.5, theme.bg.0, Stroke::new(1.5, color));
+            crate::theme::marker_outline(&painter, c, 8.0, theme.bg.0, Stroke::new(1.5, color));
         } else {
-            painter.circle_filled(c, 3.5, color);
+            crate::theme::marker(&painter, c, 7.0, color);
         }
     }
 
@@ -650,7 +650,7 @@ impl GitHistoryView {
                 match grow {
                     Some(g) => Self::paint_graph(ui, theme, g, graph_rect, c.is_merge()),
                     None => {
-                        ui.painter().circle_filled(Pos2::new(rect.left() + 8.0, cy), 2.5, theme.text_faint.0);
+                        crate::theme::marker(ui.painter(), Pos2::new(rect.left() + 8.0, cy), 5.0, theme.text_faint.0);
                     }
                 }
                 let right = rect.right() - 8.0;
@@ -857,7 +857,7 @@ impl PaneView for GitHistoryView {
     }
 
     fn icon(&self) -> &'static str {
-        icon::GIT_COMMIT
+        icon::TREE_STRUCTURE
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut Ctx, active: bool) -> bool {

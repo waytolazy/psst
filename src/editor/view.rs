@@ -1384,7 +1384,7 @@ impl TextEditor {
             let w = if hot { 8.0 } else { 4.0 };
             let draw = Rect::from_min_size(Pos2::new(r.right() - w - 2.0, ty), Vec2::new(w, thumb_h));
             let c = if hot { colors.text_dim.0 } else { colors.text_faint.0 };
-            ui.painter().rect_filled(draw, w / 2.0, c.gamma_multiply(0.7));
+            ui.painter().rect_filled(draw, crate::theme::soft_radius(w), c.gamma_multiply(0.7));
         }
         let content_w = self.content_width();
         if !self.wrap && content_w > r.width() + 0.5 {
@@ -1414,7 +1414,7 @@ impl TextEditor {
             let h = if hot { 8.0 } else { 4.0 };
             let draw = Rect::from_min_size(Pos2::new(tx, r.bottom() - h - 2.0), Vec2::new(thumb_w, h));
             let c = if hot { colors.text_dim.0 } else { colors.text_faint.0 };
-            ui.painter().rect_filled(draw, h / 2.0, c.gamma_multiply(0.7));
+            ui.painter().rect_filled(draw, crate::theme::soft_radius(h), c.gamma_multiply(0.7));
         }
     }
 
@@ -1782,7 +1782,7 @@ impl TextEditor {
                         );
                     }
                     if let Some(sev) = lsp_ui::line_severity(f.diagnostics, line as u32) {
-                        gp.circle_filled(Pos2::new(self.gutter_rect.left() + 6.0, y + self.row_h / 2.0), 3.0, sev_color(sev));
+                        crate::theme::marker(&gp, Pos2::new(self.gutter_rect.left() + 6.0, y + self.row_h / 2.0), 6.0, sev_color(sev));
                     }
                 }
             }
@@ -1978,7 +1978,7 @@ impl TextEditor {
                         ui.set_max_width(520.0);
                         for d in &diags {
                             let (c, ic) = match d.severity {
-                                Severity::Error => (app.error.0, egui_phosphor::regular::X_CIRCLE),
+                                Severity::Error => (app.error.0, egui_phosphor::regular::X_SQUARE),
                                 Severity::Warning => (app.warning.0, egui_phosphor::regular::WARNING),
                                 Severity::Info => (app.info.0, egui_phosphor::regular::INFO),
                                 Severity::Hint => (app.text_dim.0, egui_phosphor::regular::LIGHTBULB),

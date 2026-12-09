@@ -944,7 +944,7 @@ impl TerminalPane {
             let color = if active { theme.text_dim.0 } else { theme.text_faint.0 };
             let w = if active { 6.0 } else { 4.0 };
             let r = Rect::from_min_max(pos2(track.right() - w - 1.0, thumb.top()), pos2(track.right() - 1.0, thumb.bottom()));
-            ui.painter().rect_filled(r, w / 2.0, color);
+            ui.painter().rect_filled(r, crate::theme::soft_radius(w), color);
         }
         if active {
             ui.ctx().set_cursor_icon(CursorIcon::Default);
