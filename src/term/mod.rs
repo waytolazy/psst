@@ -1478,8 +1478,9 @@ mod tests {
         let ctx = egui::Context::default();
         let mut p = TerminalPane::spawn(&sh(), None, None, &settings(), &ctx).unwrap();
         assert!(!p.needs_attention());
-        p.send_text("printf '\\033]9;Claude needs your input\\007\\033]777;notify;Codex;done\\007'; echo sent-notes\n");
-        assert!(wait_for(&p, "sent-notes"), "{}", screen_text(&p));
+        p.send_text("printf '\\033]9;Claude needs your input\\007\\033]777;notify;Codex;done\\007'; echo sent-$((1+1))-notes\n");
+        // Wait for the command's output, not the echo of the typed line.
+        assert!(wait_for(&p, "sent-2-notes"), "{}", screen_text(&p));
         // The pane isn't visible: events are processed in `on_hidden`.
         p.on_hidden();
         assert!(p.needs_attention());
@@ -1489,8 +1490,8 @@ mod tests {
 
         // A bell alone raises attention but queues no toast.
         p.attention = false;
-        p.send_text("printf '\\007'; echo rang\n");
-        assert!(wait_for(&p, "rang"));
+        p.send_text("printf '\\007'; echo rang-$((1+1))\n");
+        assert!(wait_for(&p, "rang-2"));
         p.on_hidden();
         assert!(p.needs_attention());
         assert_eq!(p.take_notification(), None);
