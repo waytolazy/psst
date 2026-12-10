@@ -125,7 +125,18 @@ pub fn run_with(job: Job, release: &dyn Fn(&Path), trash: Disposer<'_>) -> Outco
         }
         Job::Move { sources, dest, overwrite } => {
             let mut conflicts = Vec::new();
+            // Sources sharing a name would clash with each other once the first
+            // has moved (and Replace would trash it again), so refuse the rest.
+            let mut names = std::collections::HashSet::new();
             for src in sources {
+                // Items already in `dest` are no-ops and never clash.
+                if src.parent() != Some(dest.as_path()) && !names.insert(src.file_name().map(|n| n.to_os_string())) {
+                    out.errors.push(format!(
+                        "Cannot move {}: another item with the same name is moved together with it",
+                        display_name(&src)
+                    ));
+                    continue;
+                }
                 release_dir(&src);
                 if overwrite {
                     release_dir(&dest.join(src.file_name().unwrap_or_default()));
@@ -338,6 +349,28 @@ mod tests {
         assert_eq!(out.renamed, [(root.join("b.txt"), dest.join("b.txt"))]);
         assert_eq!((out.conflicts, out.errors.len()), (None, 0));
         assert_eq!(fs::read_to_string(dest.join("b.txt")).unwrap(), "new");
+    }
+
+    #[test]
+    fn move_refuses_sources_with_the_same_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        for d in ["p", "q", "d"] {
+            fs::create_dir(root.join(d)).unwrap();
+        }
+        fs::write(root.join("p/x.txt"), "p").unwrap();
+        fs::write(root.join("q/x.txt"), "q").unwrap();
+        for overwrite in [false, true] {
+            let sources = vec![root.join("p/x.txt"), root.join("q/x.txt")];
+            let job = Job::Move { sources, dest: root.join("d"), overwrite };
+            let out = run_with(job, &no_release, &fake_trash);
+            assert_eq!(out.renamed, [(root.join("p/x.txt"), root.join("d/x.txt"))]);
+            assert!(out.conflicts.is_none(), "no Replace offered for an item this job moved");
+            assert_eq!(out.errors.len(), 1);
+            assert_eq!(fs::read_to_string(root.join("q/x.txt")).unwrap(), "q");
+            assert_eq!(fs::read_to_string(root.join("d/x.txt")).unwrap(), "p");
+            fs::rename(root.join("d/x.txt"), root.join("p/x.txt")).unwrap();
+        }
     }
 
     #[test]

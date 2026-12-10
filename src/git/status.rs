@@ -1,6 +1,7 @@
 //! `git status --porcelain=v2 --branch -z` parsing and repository state.
 
-use super::cli::{GitError, Git, RepoInfo};
+use super::cli::{os_string_from_bytes, GitError, Git, RepoInfo};
+use std::ffi::OsString;
 use std::path::Path;
 
 /// Which list a change belongs to in the panel.
@@ -34,15 +35,29 @@ pub struct FileChange {
     pub path: String,
     /// Source path of a rename/copy.
     pub orig_path: Option<String>,
+    /// Exact bytes of `path` when it is not valid UTF-8 (then `path` is only
+    /// a lossy display form and must not be handed to git).
+    pub raw_path: Option<OsString>,
+    /// Same for `orig_path`.
+    pub raw_orig_path: Option<OsString>,
     /// `M`, `A`, `D`, `R`, `C`, `T`, `U` (conflict) or `?` (untracked).
     pub letter: char,
     pub section: Section,
 }
 
 impl FileChange {
-    /// Every path the change touches (both sides of a rename).
-    pub fn all_paths(&self) -> impl Iterator<Item = &String> {
-        std::iter::once(&self.path).chain(self.orig_path.iter())
+    /// The path exactly as git spelled it.
+    pub fn git_path(&self) -> OsString {
+        self.raw_path.clone().unwrap_or_else(|| self.path.clone().into())
+    }
+
+    /// Every path the change touches, exactly as git spelled it.
+    pub fn git_paths(&self) -> Vec<OsString> {
+        let mut v = vec![self.git_path()];
+        if let Some(o) = &self.orig_path {
+            v.push(self.raw_orig_path.clone().unwrap_or_else(|| o.clone().into()));
+        }
+        v
     }
 
     /// Long human description of the status letter.
@@ -126,11 +141,12 @@ pub fn parse_ahead_behind(s: &str) -> Option<(u32, u32)> {
 /// Parse `git status --porcelain=v2 --branch -z` output.
 pub fn parse_status(out: &[u8]) -> Status {
     let mut st = Status::default();
-    let mut recs = out.split(|b| *b == 0).map(|r| String::from_utf8_lossy(r).into_owned());
-    while let Some(rec) = recs.next() {
-        if rec.is_empty() {
+    let mut recs = out.split(|b| *b == 0);
+    while let Some(raw) = recs.next() {
+        if raw.is_empty() {
             continue;
         }
+        let rec = String::from_utf8_lossy(raw);
         if let Some(h) = rec.strip_prefix("# ") {
             let (key, val) = h.split_once(' ').unwrap_or((h, ""));
             match key {
@@ -142,40 +158,42 @@ pub fn parse_status(out: &[u8]) -> Status {
             }
             continue;
         }
-        let kind = rec.as_bytes()[0];
-        match kind {
+        match raw[0] {
             b'1' => {
                 // 1 XY sub mH mI mW hH hI path
-                let f: Vec<&str> = rec.splitn(9, ' ').collect();
-                if f.len() == 9 {
-                    push_xy(&mut st.files, f[1], f[8], None);
+                if let Some((head, path)) = split_head(raw, 8) {
+                    push_xy(&mut st.files, head[1], Name::new(path), None);
                 }
             }
             b'2' => {
                 // 2 XY sub mH mI mW hH hI Xscore path NUL origPath
-                let f: Vec<&str> = rec.splitn(10, ' ').collect();
                 let orig = recs.next().filter(|o| !o.is_empty());
-                if f.len() == 10 {
-                    push_xy(&mut st.files, f[1], f[9], orig.as_deref());
+                if let Some((head, path)) = split_head(raw, 9) {
+                    push_xy(&mut st.files, head[1], Name::new(path), orig.map(Name::new));
                 }
             }
             b'u' => {
                 // u XY sub m1 m2 m3 mW h1 h2 h3 path
-                let f: Vec<&str> = rec.splitn(11, ' ').collect();
-                if f.len() == 11 {
+                if let Some((_, path)) = split_head(raw, 10) {
+                    let n = Name::new(path);
                     st.files.push(FileChange {
-                        path: f[10].to_string(),
+                        path: n.text,
                         orig_path: None,
+                        raw_path: n.raw,
+                        raw_orig_path: None,
                         letter: 'U',
                         section: Section::Conflicts,
                     });
                 }
             }
             b'?' => {
-                if let Some(p) = rec.get(2..) {
+                if let Some(p) = raw.get(2..) {
+                    let n = Name::new(p);
                     st.files.push(FileChange {
-                        path: p.to_string(),
+                        path: n.text,
                         orig_path: None,
+                        raw_path: n.raw,
+                        raw_orig_path: None,
                         letter: '?',
                         section: Section::Untracked,
                     });
@@ -187,25 +205,50 @@ pub fn parse_status(out: &[u8]) -> Status {
     st
 }
 
-fn push_xy(files: &mut Vec<FileChange>, xy: &str, path: &str, orig: Option<&str>) {
+/// A path from git: display text plus the exact bytes if they aren't UTF-8.
+struct Name {
+    text: String,
+    raw: Option<OsString>,
+}
+
+impl Name {
+    fn new(bytes: &[u8]) -> Name {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => Name { text: s.to_string(), raw: None },
+            Err(_) => Name { text: String::from_utf8_lossy(bytes).into_owned(), raw: Some(os_string_from_bytes(bytes)) },
+        }
+    }
+}
+
+/// Split off `n` space-separated leading fields; the rest (which may itself
+/// contain spaces) is the path.
+fn split_head(rec: &[u8], n: usize) -> Option<(Vec<&str>, &[u8])> {
+    let mut rest = rec;
+    let mut head = Vec::with_capacity(n);
+    for _ in 0..n {
+        let i = rest.iter().position(|b| *b == b' ')?;
+        head.push(std::str::from_utf8(&rest[..i]).unwrap_or(""));
+        rest = &rest[i + 1..];
+    }
+    Some((head, rest))
+}
+
+fn push_xy(files: &mut Vec<FileChange>, xy: &str, path: Name, orig: Option<Name>) {
     let mut chars = xy.chars();
     let (x, y) = (chars.next().unwrap_or('.'), chars.next().unwrap_or('.'));
+    let mut entry = |letter: char, section: Section, renames: bool| {
+        let (orig_path, raw_orig_path) = match orig.as_ref().filter(|_| renames) {
+            Some(o) => (Some(o.text.clone()), o.raw.clone()),
+            None => (None, None),
+        };
+        files.push(FileChange { path: path.text.clone(), orig_path, raw_path: path.raw.clone(), raw_orig_path, letter, section });
+    };
     if x != '.' {
-        files.push(FileChange {
-            path: path.to_string(),
-            orig_path: if matches!(x, 'R' | 'C') { orig.map(str::to_string) } else { None },
-            letter: x,
-            section: Section::Staged,
-        });
+        entry(x, Section::Staged, matches!(x, 'R' | 'C'));
     }
     if y != '.' {
-        files.push(FileChange {
-            path: path.to_string(),
-            // Worktree-side renames only happen for intent-to-add entries.
-            orig_path: if matches!(y, 'R' | 'C') { orig.map(str::to_string) } else { None },
-            letter: y,
-            section: Section::Changes,
-        });
+        // Worktree-side renames only happen for intent-to-add entries.
+        entry(y, Section::Changes, matches!(y, 'R' | 'C'));
     }
 }
 
@@ -309,6 +352,8 @@ u UU N... 100644 100644 100644 100644 a b c conflict \xc3\xa9.txt\0\
         let s = |p: &str, o: Option<&str>, l: char, section| FileChange {
             path: p.into(),
             orig_path: o.map(Into::into),
+            raw_path: None,
+            raw_orig_path: None,
             letter: l,
             section,
         };
@@ -325,6 +370,23 @@ u UU N... 100644 100644 100644 100644 a b c conflict \xc3\xa9.txt\0\
         );
         assert_eq!(st.changed_paths(), 5);
         assert_eq!(st.count(Section::Changes), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_names_keep_their_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let out = b"1 .M N... 100644 100644 100644 aaa bbb bad \xff name.txt\0? un\xfe.txt\0\
+2 R. N... 100644 100644 100644 aaa bbb R100 new\xff.txt\0old\xfe.txt\0";
+        let st = parse_status(out);
+        assert_eq!(st.files.len(), 3);
+        assert_eq!(st.files[0].path, "bad \u{FFFD} name.txt");
+        assert_eq!(st.files[0].git_path().as_bytes(), b"bad \xff name.txt");
+        assert_eq!(st.files[1].git_path().as_bytes(), b"un\xfe.txt");
+        let both = st.files[2].git_paths();
+        assert_eq!((both[0].as_bytes(), both[1].as_bytes()), (&b"new\xff.txt"[..], &b"old\xfe.txt"[..]));
+        // Valid names carry no raw copy.
+        assert!(parse_status(b"? ok.txt\0").files[0].raw_path.is_none());
     }
 
     #[test]

@@ -244,8 +244,8 @@ fn build_rows(status: &Status, collapsed: &HashSet<Section>) -> Vec<PanelRow> {
 /// Operations started from the panel.
 #[derive(Clone, Debug)]
 enum PanelOp {
-    Stage(Vec<String>),
-    Unstage(Vec<String>),
+    Stage(Vec<std::ffi::OsString>),
+    Unstage(Vec<std::ffi::OsString>),
     Discard(Vec<FileChange>),
     Commit { message: String, mode: CommitMode },
     Fetch,
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(ahead_behind_label(Some((0, 3))), format!("{down}3"));
         assert_eq!(ahead_behind_label(Some((0, 0))), "");
         assert_eq!(ahead_behind_label(None), "");
-        let f = |p: &str, o: Option<&str>| FileChange { path: p.into(), orig_path: o.map(Into::into), letter: 'R', section: Section::Staged };
+        let f = |p: &str, o: Option<&str>| FileChange { path: p.into(), orig_path: o.map(Into::into), raw_path: None, raw_orig_path: None, letter: 'R', section: Section::Staged };
         assert_eq!(row_label(&f("src/new.rs", Some("src/old.rs"))), format!("old.rs {ARROW} new.rs"));
         assert_eq!(row_label(&f("b/new.rs", Some("a/old.rs"))), format!("a/old.rs {ARROW} new.rs"));
         assert_eq!(row_label(&f("x.rs", None)), "x.rs");

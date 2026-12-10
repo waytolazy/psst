@@ -250,9 +250,60 @@ pub fn fingerprint(path: &Path) -> std::io::Result<Fingerprint> {
     Ok(Fingerprint { mtime: m.modified().ok(), len: m.len() })
 }
 
-/// Write `bytes` to `path` in place, which keeps permissions, ownership,
-/// hard links and symlinks intact. Creates the file (and parents) if missing.
+/// Whether `path` can be replaced through a temp file and rename without
+/// losing anything: a plain file with a single link (unix only; elsewhere
+/// ACLs, attributes and streams make in-place the safe choice).
+#[cfg(unix)]
+fn can_replace_atomically(path: &Path) -> Option<std::fs::Metadata> {
+    use std::os::unix::fs::MetadataExt;
+    let link = std::fs::symlink_metadata(path).ok()?;
+    (link.is_file() && link.nlink() == 1).then_some(link)
+}
+
+/// Write through a sibling temp file, then rename it over `path`, so a failed
+/// or interrupted write leaves the original untouched. `fill` writes the data.
+#[cfg(unix)]
+fn replace_atomically(
+    path: &Path,
+    meta: &std::fs::Metadata,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.psst-save-{}", std::process::id()));
+    let result = (|| {
+        use std::os::unix::fs::MetadataExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        // A file we cannot recreate with the same owner must be written in place.
+        let mine = f.metadata()?;
+        if mine.uid() != meta.uid() || mine.gid() != meta.gid() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        fill(&mut f)?;
+        f.set_permissions(meta.permissions())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Write `bytes` to `path`. Plain files are replaced atomically (temp file +
+/// rename) so a full disk or crash cannot destroy the old content; symlinks,
+/// hard-linked files and other platforms are written in place, which keeps
+/// links and ownership. Creates the file (and parents) if missing.
 pub fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(meta) = can_replace_atomically(path) {
+        // If the directory is not writable the temp file fails; fall through to in-place.
+        match replace_atomically(path, &meta, |f| f.write_all(bytes)) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {}
+            Err(e) => return Err(e),
+        }
+    }
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true);
     if path.exists() {
@@ -418,6 +469,43 @@ mod tests {
         write_file(&p, b"x").unwrap();
         assert_eq!(std::fs::read(&p).unwrap(), b"x");
         assert!(load(&dir.path().join("missing")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_write_keeps_original_and_leaves_no_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.txt");
+        std::fs::write(&p, "precious").unwrap();
+        let meta = can_replace_atomically(&p).unwrap();
+        let r = replace_atomically(&p, &meta, |f| {
+            f.write_all(b"par")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(r.is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"precious");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_leaves_no_temp_and_keeps_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("f.txt");
+        std::fs::write(&p, "a").unwrap();
+        write_file(&p, b"b").unwrap();
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        // Symlink: target is updated, link survives.
+        let link = dir.path().join("l");
+        std::os::unix::fs::symlink(&p, &link).unwrap();
+        write_file(&link, b"c").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read(&p).unwrap(), b"c");
+        // Hard link: both names see the new content.
+        let hard = dir.path().join("h");
+        std::fs::hard_link(&p, &hard).unwrap();
+        write_file(&p, b"d").unwrap();
+        assert_eq!(std::fs::read(&hard).unwrap(), b"d");
     }
 
     #[cfg(unix)]

@@ -275,7 +275,33 @@ enum Op {
     StageFile,
     UnstageFile,
     DiscardFile { untracked: bool },
-    Hunk(usize, HunkAction),
+    /// Hunk index and the hunk as the user saw it, so a diff that changed
+    /// meanwhile can never redirect the action to a different hunk.
+    Hunk(usize, HunkAction, Box<super::diff::Hunk>),
+}
+
+/// Turn a hunk action into the operation to run, or `None` when the diff no
+/// longer has the hunk the user acted on at that index.
+fn resolve_hunk_op(
+    diff: &FileDiff,
+    untracked: bool,
+    index: usize,
+    action: HunkAction,
+    seen: &super::diff::Hunk,
+) -> Option<(Op, Option<super::diff::Hunk>)> {
+    if diff.hunks.get(index) != Some(seen) {
+        return None;
+    }
+    if diff.hunks_are_partial() {
+        return Some((Op::Hunk(index, action, Box::new(seen.clone())), Some(seen.clone())));
+    }
+    // New/deleted/renamed files: the hunk is the whole file.
+    let file_op = match action {
+        HunkAction::Stage => Op::StageFile,
+        HunkAction::Unstage => Op::UnstageFile,
+        HunkAction::Discard => Op::DiscardFile { untracked },
+    };
+    Some((file_op, None))
 }
 
 /// Pane showing a file diff with per-hunk stage/unstage/discard.
@@ -398,17 +424,14 @@ impl GitDiffView {
     fn run_op(&mut self, op: Op) {
         let (Some(repo), Some(rel)) = (self.repo.clone(), self.rel.clone()) else { return };
         let (op, hunk) = match (&self.state, op) {
-            (ViewState::Ready { diff, untracked, .. }, Op::Hunk(i, action)) => {
-                if diff.hunks_are_partial() {
-                    (Op::Hunk(i, action), diff.hunks.get(i).cloned())
-                } else {
-                    // New/deleted/renamed files: the hunk is the whole file.
-                    let file_op = match action {
-                        HunkAction::Stage => Op::StageFile,
-                        HunkAction::Unstage => Op::UnstageFile,
-                        HunkAction::Discard => Op::DiscardFile { untracked: *untracked },
-                    };
-                    (file_op, None)
+            (ViewState::Ready { diff, untracked, .. }, Op::Hunk(i, action, seen)) => {
+                match resolve_hunk_op(diff, *untracked, i, action, &seen) {
+                    Some(resolved) => resolved,
+                    None => {
+                        // The diff changed under the dialog: show the new one instead.
+                        self.start_load();
+                        return;
+                    }
                 }
             }
             (_, Op::Hunk(..)) => return,
@@ -426,7 +449,7 @@ impl GitDiffView {
                 Op::UnstageFile => ops::unstage(&git, &paths),
                 Op::DiscardFile { untracked: true } => ops::clean_untracked(&git, &paths),
                 Op::DiscardFile { untracked: false } => ops::discard_tracked(&git, &paths),
-                Op::Hunk(_, action) => match hunk {
+                Op::Hunk(_, action, _) => match hunk {
                     Some(h) => apply_hunk(&git, &rel, &h, action),
                     None => Err(GitError::Failed("That hunk no longer exists".into())),
                 },
@@ -649,11 +672,16 @@ impl PaneView for GitDiffView {
             }
         }
         let interacted = action.is_some();
-        if let Some((hi, a)) = action {
+        let seen = action.and_then(|(hi, _)| match &self.state {
+            ViewState::Ready { diff, .. } => diff.hunks.get(hi).cloned(),
+            _ => None,
+        });
+        if let (Some((hi, a)), Some(seen)) = (action, seen) {
+            let op = Op::Hunk(hi, a, Box::new(seen));
             if a == HunkAction::Discard {
-                self.confirm = Some(Op::Hunk(hi, a));
+                self.confirm = Some(op);
             } else {
-                self.run_op(Op::Hunk(hi, a));
+                self.run_op(op);
             }
         }
         self.confirm_ui(ui, theme);
@@ -695,6 +723,20 @@ mod tests {
         );
         assert_eq!(l.digits, 3);
         assert!(DiffLayout::new(&FileDiff::default()).is_empty());
+    }
+
+    #[test]
+    fn hunk_action_is_bound_to_the_hunk_the_user_saw() {
+        let old = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,1 @@\n-a\n+b\n@@ -10,1 +10,1 @@\n-x\n+y\n";
+        let new = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,1 +1,1 @@\n-a\n+b\n@@ -10,1 +10,1 @@\n-p\n+q\n";
+        let (old, new) = (&parse_diff(old)[0], &parse_diff(new)[0]);
+        let seen = old.hunks[1].clone();
+        let ok = resolve_hunk_op(old, false, 1, HunkAction::Discard, &seen);
+        assert!(matches!(ok, Some((Op::Hunk(1, HunkAction::Discard, _), Some(h))) if h == seen));
+        // The diff was replaced: hunk 1 is now a different hunk, so refuse.
+        assert!(resolve_hunk_op(new, false, 1, HunkAction::Discard, &seen).is_none());
+        // Hunk vanished entirely.
+        assert!(resolve_hunk_op(&FileDiff::default(), false, 1, HunkAction::Discard, &seen).is_none());
     }
 
     #[test]
