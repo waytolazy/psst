@@ -337,10 +337,21 @@ impl Launcher {
             }
         }
         if close {
-            *settings_changed |= self.commit_drafts(settings);
-            self.open = false;
+            *settings_changed |= self.close(result.is_some(), settings);
         }
         result
+    }
+
+    /// Close the dialog. Edited commands are saved only when the user
+    /// launched; cancelling discards them. Returns whether settings changed.
+    fn close(&mut self, launched: bool, settings: &mut Settings) -> bool {
+        self.open = false;
+        if launched {
+            self.commit_drafts(settings)
+        } else {
+            self.drafts.clear();
+            false
+        }
     }
 
     fn header(&mut self, ui: &mut egui::Ui, t: &Theme, close: &mut bool) {
@@ -757,6 +768,23 @@ mod tests {
         assert_eq!(req.arrangement, Arrangement::Tabs, "50 never fits a grid");
         assert_eq!(req.command, "claude");
         assert!(!l.open);
+    }
+
+    #[test]
+    fn cancel_discards_edited_commands() {
+        let mut settings = Settings::default();
+        let drafts: HashMap<&'static str, String> = AGENTS
+            .iter()
+            .map(|a| (a.id, if a.id == "pi" { "pi --model x".to_string() } else { a.default_command.to_string() }))
+            .collect();
+        let mut cancelled = Launcher { open: true, drafts: drafts.clone(), ..Launcher::default() };
+        assert!(!cancelled.close(false, &mut settings), "cancel changes nothing");
+        assert!(!cancelled.open);
+        assert!(settings.agent_commands.is_empty());
+
+        let mut launched = Launcher { open: true, drafts, ..Launcher::default() };
+        assert!(launched.close(true, &mut settings), "launch saves the edit");
+        assert_eq!(settings.agent_commands.get("pi").map(String::as_str), Some("pi --model x"));
     }
 
     #[test]
