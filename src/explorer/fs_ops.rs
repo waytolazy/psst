@@ -214,6 +214,9 @@ pub enum MoveError {
     IntoItself,
     /// Something with the same name is already in the destination folder.
     Exists(PathBuf),
+    /// The existing destination contains the source, so replacing it would
+    /// dispose of the source too.
+    ContainsSource(PathBuf),
     Io(io::Error),
 }
 
@@ -222,6 +225,7 @@ impl fmt::Display for MoveError {
         match self {
             MoveError::IntoItself => write!(f, "a folder cannot be moved into itself"),
             MoveError::Exists(p) => write!(f, "{} already exists in the destination", display_name(p)),
+            MoveError::ContainsSource(p) => write!(f, "{} contains the item being moved", display_name(p)),
             MoveError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -269,6 +273,9 @@ pub fn move_into(src: &Path, dest_dir: &Path, replace: Option<Disposer<'_>>) -> 
         return Ok(None);
     }
     if exists(&target) {
+        if is_inside(src, &target) {
+            return Err(MoveError::ContainsSource(target));
+        }
         let Some(dispose) = replace else {
             return Err(MoveError::Exists(target));
         };
@@ -740,6 +747,27 @@ mod tests {
         assert!(matches!(move_into(&dir, &link, None), Err(MoveError::IntoItself)));
         // Moving the symlink itself into the folder it points into is fine.
         assert_eq!(move_into(&link, &sub, None).unwrap(), Some(sub.join("link")));
+    }
+
+    #[test]
+    fn move_refuses_to_replace_an_ancestor_of_the_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        // R/a/x/a moved into R would replace R/a, which contains the source.
+        let r = create_dir(tmp.path(), "r").unwrap();
+        let a = create_dir(&r, "a").unwrap();
+        let x = create_dir(&a, "x").unwrap();
+        let src = create_dir(&x, "a").unwrap();
+        create_file(&src, "keep.txt").unwrap();
+        let trashed = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let dispose = |paths: &[PathBuf]| -> Result<(), String> {
+            trashed.borrow_mut().extend(paths.iter().cloned());
+            Ok(())
+        };
+        assert!(matches!(move_into(&src, &r, Some(&dispose)), Err(MoveError::ContainsSource(_))));
+        // Without Replace the dialog must not be offered either.
+        assert!(matches!(move_into(&src, &r, None), Err(MoveError::ContainsSource(_))));
+        assert!(trashed.borrow().is_empty());
+        assert!(src.join("keep.txt").is_file());
     }
 
     #[test]
