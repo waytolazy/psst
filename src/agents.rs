@@ -6,7 +6,7 @@ use crate::theme::Theme;
 use egui::{Align, Color32, Key, Layout, Rect, RichText, Sense, Stroke, Vec2};
 use egui_phosphor::regular as icon;
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -137,28 +137,50 @@ struct InstallProbe {
     /// program name → found executable (`None` = not found). Missing key =
     /// still checking.
     found: Arc<Mutex<HashMap<String, Option<PathBuf>>>>,
+    /// Programs with a probe thread running. Kept separate from `found` so a
+    /// slow lookup is not started again on every frame.
+    pending: Arc<Mutex<HashSet<String>>>,
+}
+
+/// The programs from `programs` that still need a lookup: non-empty, unique,
+/// and not `known` (already answered or in flight).
+fn unchecked(programs: Vec<String>, known: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut todo: Vec<String> = Vec::new();
+    for p in programs {
+        if !p.is_empty() && !known(&p) && !todo.contains(&p) {
+            todo.push(p);
+        }
+    }
+    todo
 }
 
 impl InstallProbe {
     fn check(&self, programs: Vec<String>, ctx: &egui::Context) {
-        let todo: Vec<String> = {
+        let todo = {
             let found = self.found.lock();
-            programs.into_iter().filter(|p| !p.is_empty() && !found.contains_key(p)).collect()
+            let mut pending = self.pending.lock();
+            let todo = unchecked(programs, |p| found.contains_key(p) || pending.contains(p));
+            pending.extend(todo.iter().cloned());
+            todo
         };
         if todo.is_empty() {
             return;
         }
         let found = self.found.clone();
+        let pending = self.pending.clone();
         let ctx = ctx.clone();
+        let names = todo.clone();
         let spawned = std::thread::Builder::new().name("agent-probe".into()).spawn(move || {
             for program in todo {
                 let path = crate::lsp::find_executable(&program);
-                found.lock().insert(program, path);
+                found.lock().insert(program.clone(), path);
+                pending.lock().remove(&program);
                 ctx.request_repaint();
             }
         });
         if let Err(e) = spawned {
             log::warn!("agent probe thread: {e}");
+            self.pending.lock().retain(|p| !names.contains(p));
         }
     }
 
@@ -735,5 +757,12 @@ mod tests {
         assert_eq!(req.arrangement, Arrangement::Tabs, "50 never fits a grid");
         assert_eq!(req.command, "claude");
         assert!(!l.open);
+    }
+
+    #[test]
+    fn unchecked_skips_known_pending_empty_and_duplicates() {
+        let known = |p: &str| p == "done" || p == "in-flight";
+        let programs = vec!["claude".into(), "".into(), "done".into(), "in-flight".into(), "claude".into(), "pi".into()];
+        assert_eq!(unchecked(programs, known), vec!["claude".to_string(), "pi".to_string()]);
     }
 }
