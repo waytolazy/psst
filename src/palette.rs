@@ -255,7 +255,7 @@ impl Palette {
                 if entries.is_empty() {
                     ui.label(RichText::new("No matches").color(theme.text_faint.0));
                 }
-                egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+                crate::theme::scroll(ui, egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]), |ui| {
                     for (row, (label, hint, i)) in entries.iter().enumerate() {
                         let selected = row == self.selected;
                         let resp = ui

@@ -169,11 +169,11 @@ impl InputBar {
         );
         let field_rect = egui::Rect::from_min_max(egui::pos2(inner.left() + prompt_w, inner.top()), inner.max);
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(field_rect));
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt(id.with("scroll"))
             .max_height(field_rect.height())
-            .stick_to_bottom(true)
-            .show(&mut child, |ui| {
+            .stick_to_bottom(true);
+        crate::theme::scroll(&mut child, area, |ui| {
                 let edit = egui::TextEdit::multiline(&mut self.text)
                     .id(id)
                     .font(font.clone())

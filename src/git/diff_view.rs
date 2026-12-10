@@ -104,10 +104,8 @@ pub fn show_diff(
     let del_gutter = theme.error.0.gamma_multiply(0.20);
     let mut clicked = None;
 
-    egui::ScrollArea::both()
-        .id_salt(("git-diff", salt))
-        .auto_shrink([false, false])
-        .show_viewport(ui, |ui, vp| {
+    let area = egui::ScrollArea::both().id_salt(("git-diff", salt)).auto_shrink([false, false]);
+    crate::theme::scroll_viewport(ui, area, |ui, vp| {
             let total_h = layout.rows.len() as f32 * row_h;
             ui.set_min_size(Vec2::new(content_w, total_h));
             let origin = ui.max_rect().min;

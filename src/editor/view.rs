@@ -1996,7 +1996,7 @@ impl TextEditor {
                             if !diags.is_empty() {
                                 ui.separator();
                             }
-                            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+                            crate::theme::scroll(ui, egui::ScrollArea::vertical().max_height(300.0), |ui| {
                                 super::markdown::show_inline(ui, text);
                             });
                         }

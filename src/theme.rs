@@ -678,7 +678,51 @@ pub mod radius {
 /// Corner radius for a shape `size` points across its short side (markers,
 /// scrollbar thumbs): clearly rounded, never a circle or a pill.
 pub fn soft_radius(size: f32) -> f32 {
-    (size * 0.28).max(1.0)
+    (size * 0.22).max(1.0)
+}
+
+/// Runs `show` with scrollbar-sized corner radii on `ui` and the normal ones
+/// inside the scroll area. egui rounds scrollbar handles with the widget
+/// radius, which turns them into pills.
+fn with_scrollbar_radii<R>(ui: &mut egui::Ui, show: impl FnOnce(&mut egui::Ui, &dyn Fn(&mut egui::Ui)) -> R) -> R {
+    let saved = ui.visuals().widgets.clone();
+    let radius = soft_radius(ui.spacing().scroll.bar_width);
+    let w = &mut ui.visuals_mut().widgets;
+    for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        wv.corner_radius = radius.into();
+    }
+    let restore = |ui: &mut egui::Ui| ui.visuals_mut().widgets = saved.clone();
+    let out = show(ui, &restore);
+    restore(ui);
+    out
+}
+
+/// `area.show(ui, add)` with rounded-rectangle scrollbars.
+pub fn scroll<R>(
+    ui: &mut egui::Ui,
+    area: egui::ScrollArea,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    with_scrollbar_radii(ui, |ui, restore| {
+        area.show(ui, |ui| {
+            restore(ui);
+            add(ui)
+        })
+    })
+}
+
+/// `area.show_viewport(ui, add)` with rounded-rectangle scrollbars.
+pub fn scroll_viewport<R>(
+    ui: &mut egui::Ui,
+    area: egui::ScrollArea,
+    add: impl FnOnce(&mut egui::Ui, egui::Rect) -> R,
+) -> egui::scroll_area::ScrollAreaOutput<R> {
+    with_scrollbar_radii(ui, |ui, restore| {
+        area.show_viewport(ui, |ui, viewport| {
+            restore(ui);
+            add(ui, viewport)
+        })
+    })
 }
 
 /// Adds `slider` with a thin, slightly rounded rail and a rounded-rectangle

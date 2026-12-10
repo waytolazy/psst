@@ -293,7 +293,7 @@ impl Explorer {
         if std::mem::take(&mut self.reset_scroll) {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
-        let output = scroll.show_viewport(ui, |ui, viewport| {
+        let output = crate::theme::scroll_viewport(ui, scroll, |ui, viewport| {
             let rows = self.tree.rows().len();
             let width = ui.available_width();
             let height = (rows as f32 * ROW_H).max(viewport.height());
@@ -827,8 +827,9 @@ impl Explorer {
         let dragging = DragAndDrop::has_payload_of_type::<DragPaths>(ui.ctx());
         let mut open_menu = false;
 
-        let output = ScrollArea::vertical().id_salt("explorer-results").auto_shrink([false, false]).show_viewport(
+        let output = crate::theme::scroll_viewport(
             ui,
+            ScrollArea::vertical().id_salt("explorer-results").auto_shrink([false, false]),
             |ui, viewport| {
                 let width = ui.available_width();
                 let height = (rows as f32 * ROW_H).max(viewport.height());

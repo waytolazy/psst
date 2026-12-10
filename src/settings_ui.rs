@@ -425,7 +425,7 @@ impl SettingsWindow {
                     .frame(bare.inner_margin(egui::Margin::symmetric(8, 10)))
                     .show(ui, |ui| self.nav(ui, &t, settings));
                 egui::CentralPanel::no_frame().frame(bare.fill(t.bg.0)).show(ui, |ui| {
-                    egui::ScrollArea::vertical().id_salt(self.section).auto_shrink([false, false]).show(ui, |ui| {
+                    crate::theme::scroll(ui, egui::ScrollArea::vertical().id_salt(self.section).auto_shrink([false, false]), |ui| {
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 18)).show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             theme_edited = self.section_ui(ui, &t, settings, themes);

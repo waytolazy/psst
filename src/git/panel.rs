@@ -754,10 +754,8 @@ impl GitPanel {
         let row_h = 22.0;
         let busy = self.op.is_some();
         let files = &snap.status.files;
-        egui::ScrollArea::vertical()
-            .id_salt("git-panel-files")
-            .auto_shrink([false, false])
-            .show_viewport(ui, |ui, vp| {
+        let area = egui::ScrollArea::vertical().id_salt("git-panel-files").auto_shrink([false, false]);
+        crate::theme::scroll_viewport(ui, area, |ui, vp| {
                 ui.set_min_height(self.rows.len() as f32 * row_h);
                 let origin = ui.max_rect().min;
                 let width = ui.max_rect().width();

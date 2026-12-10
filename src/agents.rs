@@ -374,16 +374,16 @@ impl Launcher {
                 let dot = rect.right_center() - Vec2::new(18.0, 0.0);
                 let tip = match self.probe.status(&program) {
                     None => {
-                        crate::theme::marker_outline(p, dot, 7.0, Color32::TRANSPARENT, Stroke::new(1.0, t.text_faint.0));
+                        crate::theme::marker_outline(p, dot, 8.0, Color32::TRANSPARENT, Stroke::new(1.0, t.text_faint.0));
                         "Checking…".to_string()
                     }
                     Some(Some(path)) => {
-                        crate::theme::marker(p, dot, 7.0, t.text.0);
+                        crate::theme::marker(p, dot, 8.0, t.text.0);
                         format!("Installed: {}", path.display())
                     }
                     Some(None) => {
-                        crate::theme::marker_outline(p, dot, 7.0, Color32::TRANSPARENT, Stroke::new(1.0, t.text_faint.0));
-                        p.line_segment([dot - Vec2::splat(2.5), dot + Vec2::splat(2.5)], Stroke::new(1.0, t.text_faint.0));
+                        crate::theme::marker_outline(p, dot, 8.0, Color32::TRANSPARENT, Stroke::new(1.0, t.text_faint.0));
+                        p.line_segment([dot - Vec2::splat(2.0), dot + Vec2::splat(2.0)], Stroke::new(1.0, t.text_faint.0));
                         format!("`{program}` was not found on PATH")
                     }
                 };

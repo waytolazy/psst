@@ -619,7 +619,7 @@ impl GitHistoryView {
         let now = now_secs();
         let scroll = egui::ScrollArea::vertical().id_salt("git-history-list").auto_shrink([false, false]);
         let mut last_visible = 0;
-        scroll.show_viewport(ui, |ui, vp| {
+        crate::theme::scroll_viewport(ui, scroll, |ui, vp| {
             ui.set_min_height(total as f32 * ROW_H);
             let origin = ui.max_rect().min;
             let width = ui.max_rect().width();
@@ -726,7 +726,7 @@ impl GitHistoryView {
         ui.painter().vline(left.right() + 0.5, full.y_range(), Stroke::new(1.0, theme.border.0));
 
         let mut lui = ui.new_child(UiBuilder::new().max_rect(left.shrink2(Vec2::new(10.0, 6.0))).id_salt("commit-meta"));
-        egui::ScrollArea::vertical().id_salt("commit-meta-scroll").auto_shrink([false, false]).show(&mut lui, |ui| {
+        crate::theme::scroll(&mut lui, egui::ScrollArea::vertical().id_salt("commit-meta-scroll").auto_shrink([false, false]), |ui| {
             let (subject, body) = d.message.split_once('\n').unwrap_or((&d.message, ""));
             ui.add(egui::Label::new(RichText::new(subject).strong().color(theme.text.0)).wrap());
             let body = body.trim();

@@ -950,7 +950,7 @@ impl PsstApp {
                 let all = ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(36.0, 24.0))).on_hover_text("All tabs");
                 egui::Popup::menu(&all).show(|ui| {
                     ui.set_width(240.0);
-                    egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    crate::theme::scroll(ui, egui::ScrollArea::vertical().max_height(420.0), |ui| {
                         let ws = &self.spaces[self.active_space].ws;
                         for i in 0..ws.tabs.len() {
                             let label = ws.tab_title(i);

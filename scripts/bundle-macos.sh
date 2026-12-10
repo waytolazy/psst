@@ -15,5 +15,13 @@ for s in 16 32 128 256 512; do
   sips -z $((s*2)) $((s*2)) assets/icon-1024.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/psst.icns"
-codesign --force --deep --sign - "$APP"   # ad-hoc signature (required on Apple Silicon)
+# Sign with the local code-signing certificate when it exists, so macOS keeps
+# permissions (Screen Recording, Accessibility...) across rebuilds; an ad-hoc
+# signature changes every build. Override with SIGN_IDENTITY=- (ad-hoc) or a name.
+IDENTITY=${SIGN_IDENTITY:-}
+if [ -z "$IDENTITY" ]; then
+  IDENTITY=-
+  security find-identity -p codesigning 2>/dev/null | grep -q '"Local Code Signing (Brady)"' && IDENTITY="Local Code Signing (Brady)"
+fi
+codesign --force --deep --sign "$IDENTITY" "$APP"
 echo "built $APP"
