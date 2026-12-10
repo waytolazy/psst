@@ -390,21 +390,29 @@ impl Workspace {
 
     // ---------------------------------------------------------------- layout state
 
-    pub fn tab_states(&self) -> Vec<TabState> {
-        self.tabs
-            .iter()
-            .filter_map(|t| {
-                let root = self.node_state(&t.root)?;
-                let mut leaves = Vec::new();
-                t.root.leaves(&mut leaves);
-                let saved: Vec<PaneId> = leaves
-                    .into_iter()
-                    .filter(|id| self.panes.get(id).and_then(|p| p.state()).is_some())
-                    .collect();
-                let active_leaf = saved.iter().position(|id| *id == t.active).unwrap_or(0);
-                Some(TabState { root, active_leaf })
-            })
-            .collect()
+    /// The saveable tabs (a tab with no saveable pane is skipped), and the
+    /// index of the active tab within that list.
+    pub fn tab_states(&self) -> (Vec<TabState>, usize) {
+        let mut kept = Vec::new();
+        let mut flags = Vec::with_capacity(self.tabs.len());
+        for t in &self.tabs {
+            let state = self.tab_state(t);
+            flags.push(state.is_some());
+            kept.extend(state);
+        }
+        (kept, remap_index(self.active_tab, &flags))
+    }
+
+    fn tab_state(&self, t: &Tab) -> Option<TabState> {
+        let root = self.node_state(&t.root)?;
+        let mut leaves = Vec::new();
+        t.root.leaves(&mut leaves);
+        let saved: Vec<PaneId> = leaves
+            .into_iter()
+            .filter(|id| self.panes.get(id).and_then(|p| p.state()).is_some())
+            .collect();
+        let active_leaf = saved.iter().position(|id| *id == t.active).unwrap_or(0);
+        Some(TabState { root, active_leaf })
     }
 
     fn node_state(&self, n: &Node) -> Option<NodeState> {
@@ -420,20 +428,23 @@ impl Workspace {
 
     /// Rebuild a tab from saved state. `make` creates a pane from its state
     /// (returning `None` drops that leaf, e.g. a file that no longer exists).
+    /// Returns whether the tab was added (it is dropped when no pane survives).
     pub fn restore_tab(
         &mut self,
         st: &TabState,
         make: &mut dyn FnMut(&PaneState) -> Option<Box<dyn PaneView>>,
-    ) {
+    ) -> bool {
         let mut counter = 0usize;
         let mut active = None;
-        if let Some(root) = self.build_node(&st.root, make, st.active_leaf, &mut counter, &mut active) {
-            let mut leaves = Vec::new();
-            root.leaves(&mut leaves);
-            let active = active.unwrap_or(leaves[0]);
-            self.tabs.push(Tab { root, active, zoomed: None, title: None });
-            self.note_focus(active);
-        }
+        let Some(root) = self.build_node(&st.root, make, st.active_leaf, &mut counter, &mut active) else {
+            return false;
+        };
+        let mut leaves = Vec::new();
+        root.leaves(&mut leaves);
+        let active = active.unwrap_or(leaves[0]);
+        self.tabs.push(Tab { root, active, zoomed: None, title: None });
+        self.note_focus(active);
+        true
     }
 
     fn build_node(
@@ -668,6 +679,18 @@ fn layout(ui: &mut egui::Ui, node: &mut Node, rect: Rect, out: &mut Vec<(PaneId,
     }
 }
 
+/// Where the active item lands after some entries are dropped.
+///
+/// `old` indexes the list before dropping; `kept[i]` says whether entry `i`
+/// survived. Returns the index of `old` in the filtered list, or, when that
+/// entry was dropped, of the next survivor (else the previous one). Returns 0
+/// when nothing survived.
+pub fn remap_index(old: usize, kept: &[bool]) -> usize {
+    let old = old.min(kept.len().saturating_sub(1));
+    let target = (old..kept.len()).find(|&i| kept[i]).or_else(|| (0..old).rev().find(|&i| kept[i]));
+    target.map_or(0, |i| kept[..i].iter().filter(|k| **k).count())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,7 +833,7 @@ mod tests {
         w.add_tab(Box::new(Dummy(1, false)));
         w.split_active(SplitDir::Horizontal, Box::new(Dummy(2, false)));
         w.split_active(SplitDir::Vertical, Box::new(Dummy(3, false)));
-        let st = w.tab_states();
+        let (st, _) = w.tab_states();
         let json = serde_json::to_string(&st).unwrap();
         let back: Vec<TabState> = serde_json::from_str(&json).unwrap();
         assert_eq!(st, back);
@@ -828,5 +851,64 @@ mod tests {
         let titles: Vec<String> = w2.tabs[0].panes().iter().map(|id| w2.pane(*id).unwrap().title()).collect();
         assert_eq!(titles, vec!["d1", "d3"]);
         assert_eq!(w2.pane(w2.active_pane_id().unwrap()).unwrap().title(), "d3");
+    }
+
+    #[test]
+    fn remap_index_follows_the_entry_not_the_number() {
+        // Entry 1 of [A, B, C] is B; with A dropped it is still B, at 0.
+        assert_eq!(remap_index(1, &[false, true, true]), 0);
+        assert_eq!(remap_index(2, &[false, true, true]), 1);
+        // Dropped active entry: the next survivor, else the previous one.
+        assert_eq!(remap_index(1, &[true, false, true]), 1);
+        assert_eq!(remap_index(2, &[true, true, false]), 1);
+        // Out of range clamps to the last entry; nothing kept gives 0.
+        assert_eq!(remap_index(9, &[true, true]), 1);
+        assert_eq!(remap_index(3, &[]), 0);
+        assert_eq!(remap_index(0, &[false, false]), 0);
+    }
+
+    /// A pane with nothing to save (like a private terminal).
+    struct Private;
+    impl PaneView for Private {
+        fn title(&self) -> String {
+            "private".into()
+        }
+        fn ui(&mut self, _: &mut egui::Ui, _: &mut Ctx, _: bool) -> bool {
+            false
+        }
+        fn state(&self) -> Option<PaneState> {
+            None
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn saved_active_tab_skips_tabs_that_are_not_saved() {
+        let mut w = Workspace::new();
+        w.add_tab(Box::new(Private));
+        w.add_tab(Box::new(Dummy(2, false)));
+        w.add_tab(Box::new(Dummy(3, false)));
+        w.active_tab = 1; // d2, the second tab
+        let (tabs, active) = w.tab_states();
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(active, 0, "d2 is first among the saved tabs, not the third");
+    }
+
+    #[test]
+    fn restore_reports_dropped_tabs() {
+        let mut w = Workspace::new();
+        let gone = TabState { root: NodeState::Leaf { pane: PaneState::GitHistory }, active_leaf: 0 };
+        let kept = TabState { root: NodeState::Leaf { pane: PaneState::GitHistory }, active_leaf: 0 };
+        let mut make = |s: &PaneState| match s {
+            PaneState::GitHistory => None,
+            _ => Some(Box::new(Dummy(1, false)) as Box<dyn PaneView>),
+        };
+        assert!(!w.restore_tab(&gone, &mut make));
+        assert!(w.is_empty());
+        let mut make2 = |_: &PaneState| Some(Box::new(Dummy(1, false)) as Box<dyn PaneView>);
+        assert!(w.restore_tab(&kept, &mut make2));
+        assert_eq!(w.tabs.len(), 1);
     }
 }

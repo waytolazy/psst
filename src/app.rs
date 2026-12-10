@@ -17,7 +17,7 @@ use crate::agents::{self, Agent, Arrangement, LaunchRequest, Launcher};
 use crate::term::{SpawnExtras, TerminalPane};
 use crate::workspace::TabLabel;
 use crate::theme::Theme;
-use crate::workspace::{PaneId, Workspace};
+use crate::workspace::{remap_index, PaneId, Workspace};
 use egui::{Align, Color32, Key, Layout, Modifiers, RichText, Sense, Stroke, Vec2};
 use egui_phosphor::regular as icon;
 use std::collections::{HashSet, VecDeque};
@@ -224,13 +224,16 @@ impl PsstApp {
         // Restore spaces (unless a folder was passed on the command line).
         if app.settings.restore_spaces && cwd_root.is_none() {
             let file = SpacesFile::load();
+            let mut kept = Vec::with_capacity(file.spaces.len());
             for st in &file.spaces {
-                if st.root.is_dir() {
+                let restore = st.root.is_dir();
+                if restore {
                     let sp = app.restore_space(st, &cc.egui_ctx);
                     app.spaces.push(sp);
                 }
+                kept.push(restore);
             }
-            app.active_space = file.active.min(app.spaces.len().saturating_sub(1));
+            app.active_space = remap_index(file.active, &kept);
         }
         if app.spaces.is_empty() {
             app.spaces.push(Space {
@@ -256,10 +259,8 @@ impl PsstApp {
 
     fn restore_space(&self, st: &SpaceState, egui_ctx: &egui::Context) -> Space {
         let mut ws = Workspace::new();
-        for tab in &st.tabs {
-            ws.restore_tab(tab, &mut |ps| self.make_pane(ps, &st.root, egui_ctx));
-        }
-        ws.active_tab = st.active_tab.min(ws.tabs.len().saturating_sub(1));
+        let kept: Vec<bool> = st.tabs.iter().map(|tab| ws.restore_tab(tab, &mut |ps| self.make_pane(ps, &st.root, egui_ctx))).collect();
+        ws.active_tab = remap_index(st.active_tab, &kept);
         Space { name: st.name.clone(), root: st.root.clone(), ws }
     }
 
@@ -439,11 +440,9 @@ impl PsstApp {
             spaces: self
                 .spaces
                 .iter()
-                .map(|s| SpaceState {
-                    name: s.name.clone(),
-                    root: s.root.clone(),
-                    tabs: s.ws.tab_states(),
-                    active_tab: s.ws.active_tab,
+                .map(|s| {
+                    let (tabs, active_tab) = s.ws.tab_states();
+                    SpaceState { name: s.name.clone(), root: s.root.clone(), tabs, active_tab }
                 })
                 .collect(),
             active: self.active_space,
