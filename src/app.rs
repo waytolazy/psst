@@ -96,6 +96,9 @@ pub struct PsstApp {
     profiles: Vec<ShellProfile>,
     dev_servers_seen: HashSet<String>,
     bg: Option<BgImage>,
+    /// False when this run did not load `spaces.json` (folder argument):
+    /// saving would replace the stored spaces with this run's single one.
+    persist_spaces: bool,
     cmds: Vec<AppCommand>,
     last_save: Instant,
     last_git_refresh: Instant,
@@ -211,6 +214,7 @@ impl PsstApp {
             profiles,
             dev_servers_seen: HashSet::new(),
             bg: None,
+            persist_spaces: cwd_root.is_none(),
             cmds: Vec::new(),
             last_save: Instant::now(),
             last_git_refresh: Instant::now() - Duration::from_secs(60),
@@ -429,7 +433,7 @@ impl PsstApp {
     }
 
     fn save_spaces(&self) {
-        if !self.settings.restore_spaces {
+        if !self.settings.restore_spaces || !self.persist_spaces {
             return;
         }
         let file = SpacesFile {
