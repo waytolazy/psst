@@ -43,15 +43,10 @@ impl Dimensions for GridSize {
     }
 }
 
-/// Callback formatting a clipboard reply (OSC 52 read).
-pub type ClipboardFormatter = Arc<dyn Fn(&str) -> String + Send + Sync>;
-
 /// Events that need the UI thread.
 pub enum UiEvent {
     /// OSC 52 copy.
     ClipboardStore(String),
-    /// OSC 52 paste request.
-    ClipboardLoad(ClipboardFormatter),
     Bell,
     /// A local dev-server URL appeared in the output.
     DevServer(String),
@@ -144,11 +139,10 @@ impl EventListener for Listener {
             Event::ClipboardStore(ClipboardType::Clipboard, text) => {
                 self.shared.ui_events.lock().push(UiEvent::ClipboardStore(text));
             }
-            Event::ClipboardLoad(ClipboardType::Clipboard, fmt) => {
-                self.shared.ui_events.lock().push(UiEvent::ClipboardLoad(fmt));
-            }
+            // OSC 52 reads are refused: any program or remote host could
+            // otherwise silently read the clipboard. Writes are still applied.
             // The primary selection has no portable equivalent; ignore it.
-            Event::ClipboardStore(ClipboardType::Selection, _) | Event::ClipboardLoad(ClipboardType::Selection, _) => {}
+            Event::ClipboardLoad(..) | Event::ClipboardStore(ClipboardType::Selection, _) => {}
             Event::Bell => self.shared.ui_events.lock().push(UiEvent::Bell),
             ev @ (Event::ColorRequest(..) | Event::TextAreaSizeRequest(_)) => self.shared.deferred.lock().push(ev),
             Event::Exit | Event::ChildExit(_) => self.shared.exit_requested.store(true, Ordering::SeqCst),
@@ -297,4 +291,34 @@ pub fn spawn_reader(
         egui_ctx.request_repaint();
     })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::term::pty::PtyInput;
+    use crate::theme::Theme;
+
+    fn listener() -> (Listener, Arc<Shared>, crossbeam_channel::Receiver<PtyInput>) {
+        let (writer, input) = PtyWriter::for_tests();
+        let shared = Arc::new(Shared::new(Palette::from_theme(&Theme::oled()), writer));
+        (Listener::new(shared.clone()), shared, input)
+    }
+
+    #[test]
+    fn osc52_read_is_refused_without_reply() {
+        let (listener, shared, input) = listener();
+        let reply: Arc<dyn Fn(&str) -> String + Send + Sync> = Arc::new(|s: &str| format!("\x1b]52;c;{s}\x07"));
+        listener.send_event(Event::ClipboardLoad(ClipboardType::Clipboard, reply));
+        assert!(shared.ui_events.lock().is_empty(), "clipboard read must not reach the UI");
+        assert!(input.try_recv().is_err(), "nothing may be written back to the program");
+    }
+
+    #[test]
+    fn osc52_write_is_still_applied() {
+        let (listener, shared, _input) = listener();
+        listener.send_event(Event::ClipboardStore(ClipboardType::Clipboard, "hi".into()));
+        let events = shared.ui_events.lock();
+        assert!(matches!(events.as_slice(), [UiEvent::ClipboardStore(t)] if t == "hi"));
+    }
 }

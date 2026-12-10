@@ -32,6 +32,15 @@ impl PtyWriter {
     }
 }
 
+#[cfg(test)]
+impl PtyWriter {
+    /// A writer whose bytes can be read from the returned receiver.
+    pub(crate) fn for_tests() -> (Self, Receiver<PtyInput>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        (PtyWriter(tx), rx)
+    }
+}
+
 /// A running child process attached to a PTY.
 pub struct PtyProcess {
     master: Option<Box<dyn MasterPty + Send>>,

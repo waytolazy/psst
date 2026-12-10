@@ -418,11 +418,6 @@ impl TerminalPane {
         for ev in events {
             match ev {
                 UiEvent::ClipboardStore(text) => self.egui_ctx.copy_text(text),
-                UiEvent::ClipboardLoad(fmt) => {
-                    if let Ok(text) = arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-                        self.shared.writer.write(fmt(&text).into_bytes());
-                    }
-                }
                 UiEvent::Bell => {
                     self.bell_at = Some(Instant::now());
                     if !self.looking {
