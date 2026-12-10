@@ -21,6 +21,8 @@ mod placement;
 mod probe;
 mod urls;
 
+pub use urls::normalize_url;
+
 use crate::bus::{AppCommand, Ctx, PaneState, PaneView};
 use crate::theme::Theme;
 use egui::{vec2, Align, Key, Layout, Modifiers, Rect, RichText, Sense, Stroke, UiBuilder};

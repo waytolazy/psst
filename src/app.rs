@@ -8,7 +8,7 @@ use crate::explorer::Explorer;
 use crate::git::{GitDiffView, GitHistoryView, GitPanel};
 use crate::lsp::LspManager;
 use crate::palette::{AppAction, Mode as PaletteMode, Palette, PaletteItem, PaletteResult};
-use crate::preview::PreviewPane;
+use crate::preview::{normalize_url, PreviewPane};
 use crate::settings::Settings;
 use crate::settings_ui::{SettingsWindow, ThemeStore};
 use crate::shell::{self, ShellProfile};
@@ -1503,7 +1503,7 @@ impl PsstApp {
                 Some(true) => {
                     let u = url.trim();
                     if !u.is_empty() {
-                        let u = if u.contains("://") { u.to_string() } else { format!("http://{u}") };
+                        let u = normalize_url(u).unwrap_or_else(|| u.to_string());
                         self.cmds.push(AppCommand::OpenPreview(u));
                     }
                 }

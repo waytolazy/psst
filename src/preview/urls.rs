@@ -16,14 +16,27 @@ pub fn normalize_url(input: &str) -> Option<String> {
     if input.is_empty() {
         return None;
     }
-    let lower = input.to_ascii_lowercase();
-    let has_scheme = input.contains("://") || OPAQUE_SCHEMES.iter().any(|s| lower.starts_with(s));
-    let candidate = if has_scheme { input.to_string() } else { format!("http://{input}") };
+    let candidate = if has_scheme(input) { input.to_string() } else { format!("http://{input}") };
     let parsed = Url::parse(&candidate).ok()?;
     if is_web(&parsed) && parsed.host_str().is_none_or(str::is_empty) {
         return None;
     }
     Some(candidate)
+}
+
+/// Whether `input` starts with a URL scheme: `scheme://` (RFC 3986 scheme
+/// characters) or one of the [`OPAQUE_SCHEMES`]. Text such as
+/// `localhost:3000/?next=https://x` has `://` later on but no scheme.
+fn has_scheme(input: &str) -> bool {
+    let lower = input.to_ascii_lowercase();
+    if OPAQUE_SCHEMES.iter().any(|s| lower.starts_with(s)) {
+        return true;
+    }
+    let Some((scheme, rest)) = input.split_once(':') else { return false };
+    let mut chars = scheme.chars();
+    let valid_scheme = chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid_scheme && rest.starts_with("//")
 }
 
 fn is_web(url: &Url) -> bool {
@@ -105,6 +118,20 @@ mod tests {
         assert_eq!(normalize_url("file:///tmp/index.html").as_deref(), Some("file:///tmp/index.html"));
         assert_eq!(normalize_url("about:blank").as_deref(), Some("about:blank"));
         assert_eq!(normalize_url("About:Blank").as_deref(), Some("About:Blank"));
+    }
+
+    #[test]
+    fn normalize_ignores_separators_inside_the_path() {
+        // "://" later in the input is not a scheme.
+        assert_eq!(
+            normalize_url("localhost:3000/callback?next=https://example.com/x").as_deref(),
+            Some("http://localhost:3000/callback?next=https://example.com/x"),
+        );
+        assert_eq!(
+            normalize_url("127.0.0.1:8080/?redirect=http://example.com").as_deref(),
+            Some("http://127.0.0.1:8080/?redirect=http://example.com"),
+        );
+        assert_eq!(normalize_url("example.com/a?b=c://d").as_deref(), Some("http://example.com/a?b=c://d"));
     }
 
     #[test]
