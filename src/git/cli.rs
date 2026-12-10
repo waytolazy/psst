@@ -154,11 +154,11 @@ impl Git {
     /// Run `base` followed by `--` and `paths`, splitting `paths` into
     /// several invocations so the command line stays well below OS limits
     /// (Windows: 32K characters).
-    pub fn run_paths(&self, base: &[&str], paths: &[String]) -> Result<(), GitError> {
+    pub fn run_paths<P: AsRef<OsStr>>(&self, base: &[&str], paths: &[P]) -> Result<(), GitError> {
         for chunk in chunk_paths(paths, 6000) {
-            let mut args: Vec<&str> = base.to_vec();
-            args.push("--");
-            args.extend(chunk.iter().map(String::as_str));
+            let mut args: Vec<&OsStr> = base.iter().map(OsStr::new).collect();
+            args.push(OsStr::new("--"));
+            args.extend(chunk.iter().map(AsRef::as_ref));
             self.run(&args)?;
         }
         Ok(())
@@ -291,13 +291,27 @@ fn kill(child: &mut Child) -> GitError {
     GitError::Timeout
 }
 
+/// An OS string holding exactly `bytes` (lossy on platforms where paths are
+/// not byte strings).
+pub fn os_string_from_bytes(bytes: &[u8]) -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(bytes.to_vec())
+    }
+    #[cfg(not(unix))]
+    {
+        String::from_utf8_lossy(bytes).into_owned().into()
+    }
+}
+
 /// Split `paths` into groups whose joined length stays under `max_chars`.
-pub fn chunk_paths(paths: &[String], max_chars: usize) -> Vec<&[String]> {
+pub fn chunk_paths<P: AsRef<OsStr>>(paths: &[P], max_chars: usize) -> Vec<&[P]> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut len = 0;
     for (i, p) in paths.iter().enumerate() {
-        let l = p.len() + 3;
+        let l = p.as_ref().len() + 3;
         if i > start && len + l > max_chars {
             out.push(&paths[start..i]);
             start = i;
@@ -563,7 +577,7 @@ mod tests {
         let c = chunk_paths(&paths, 20);
         assert!(c.len() > 1);
         assert_eq!(c.iter().map(|c| c.len()).sum::<usize>(), 10);
-        assert!(chunk_paths(&[], 10).is_empty());
+        assert!(chunk_paths::<String>(&[], 10).is_empty());
         // A single huge path still gets its own chunk.
         let big = vec!["x".repeat(100)];
         assert_eq!(chunk_paths(&big, 10).len(), 1);
