@@ -82,6 +82,8 @@ pub struct PsstApp {
     settings_win: SettingsWindow,
     toasts: Vec<Toast>,
     confirm: Option<Confirm>,
+    /// Whether the confirm dialog was already on screen last frame.
+    confirm_shown: bool,
     rename_space: Option<String>,
     preview_prompt: Option<String>,
     /// "+" → Editor: name of the file to create (relative to the root).
@@ -215,6 +217,7 @@ impl PsstApp {
             last_save: Instant::now(),
             last_git_refresh: Instant::now() - Duration::from_secs(60),
             quit_confirmed: false,
+            confirm_shown: false,
             first_frame: true,
         };
 
@@ -1398,26 +1401,36 @@ impl PsstApp {
                 Confirm::CloseSpace(_) => "This space has unsaved changes or running processes. Close it anyway?",
                 Confirm::Quit => "You have unsaved changes. Quit anyway?",
             };
+            // Cancel is the default: it takes focus when the dialog opens, so
+            // Enter only discards when the user has moved focus to the
+            // destructive button (egui activates a focused button on Enter).
+            let just_opened = !self.confirm_shown;
             let mut result = None;
             let m = egui::Modal::new(egui::Id::unique("confirm")).frame(frame).show(ctx, |ui| {
                 ui.set_max_width(360.0);
                 ui.label(RichText::new(msg).color(t.text.0));
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    let cancel = ui.button("Cancel");
+                    if just_opened {
+                        cancel.request_focus();
+                    }
+                    if cancel.clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                         result = Some(false);
                     }
                     let b = ui.add(egui::Button::new(RichText::new("Discard & close").color(t.error.0)));
-                    if b.clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    if b.clicked() {
                         result = Some(true);
                     }
                 });
             });
+            self.confirm_shown = true;
             if m.should_close() && result.is_none() {
                 result = Some(false);
             }
             if let Some(ok) = result {
                 let c = self.confirm.take().expect("checked");
+                self.confirm_shown = false;
                 if ok {
                     self.execute_confirmed(c);
                     if self.quit_confirmed {
