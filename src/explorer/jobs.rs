@@ -86,6 +86,15 @@ pub fn run(job: Job, release: &dyn Fn(&Path)) -> Outcome {
     run_with(job, release, &fs_ops::move_to_trash)
 }
 
+/// [`run`] for the worker thread: a panic is turned into an error outcome, so
+/// the app always hears back and its job bookkeeping stays correct.
+pub fn run_guarded(job: Job, release: &dyn Fn(&Path)) -> Outcome {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job, release))).unwrap_or_else(|_| Outcome {
+        errors: vec!["The file operation failed unexpectedly.".into()],
+        ..Outcome::default()
+    })
+}
+
 /// [`run`] with the trash implementation passed in.
 pub fn run_with(job: Job, release: &dyn Fn(&Path), trash: Disposer<'_>) -> Outcome {
     let mut out = Outcome::default();
@@ -199,6 +208,17 @@ mod tests {
         assert!(out.errors[0].starts_with("Cannot create a.txt"));
         assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "keep");
         assert_eq!(out.focus(), None);
+    }
+
+    #[test]
+    fn panicking_job_reports_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        fs::create_dir(root.join("dir")).unwrap();
+        let boom = |_: &Path| panic!("simulated failure");
+        let out = run_guarded(Job::Rename { from: root.join("dir"), name: "moved".into() }, &boom);
+        assert_eq!(out.errors.len(), 1);
+        assert!(out.renamed.is_empty());
     }
 
     #[test]

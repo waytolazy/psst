@@ -373,8 +373,14 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
             copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
         }
         Ok(())
-    } else {
+    } else if meta.is_file() {
         fs::copy(src, dst).map(|_| ())
+    } else {
+        // FIFOs, sockets and devices: opening them can block forever, so refuse.
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("unsupported file type: {}", display_name(src)),
+        ))
     }
 }
 
@@ -863,6 +869,26 @@ mod tests {
         delete_permanently(&d).unwrap();
         assert!(names(tmp.path()).is_empty());
         assert!(delete_permanently(&f).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn duplicate_refuses_fifos_instead_of_hanging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = create_dir(tmp.path(), "dir").unwrap();
+        create_file(&dir, "file.txt").unwrap();
+        let fifo = dir.join("pipe");
+        assert!(crate::util::command("mkfifo").arg(&fifo).status().unwrap().success());
+        // Opening a FIFO with no writer blocks forever: run off-thread and time out.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let folder = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(duplicate(&folder).is_err());
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(true), "duplicate hung or succeeded");
+        // The failed copy is cleaned up.
+        assert!(!exists(&tmp.path().join("dir copy")));
+        assert!(dir.join("file.txt").is_file());
     }
 
     #[cfg(unix)]
