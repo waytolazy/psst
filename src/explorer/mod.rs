@@ -563,7 +563,7 @@ impl Explorer {
         let waker = self.waker.clone();
         let releaser = self.watcher.releaser();
         let spawned = std::thread::Builder::new().name("psst-explorer-fs".into()).spawn(move || {
-            let outcome = jobs::run(job, &|dir| releaser.release(dir));
+            let outcome = jobs::run_guarded(job, &|dir| releaser.release(dir));
             if tx.send(outcome).is_ok() {
                 waker.wake();
             }

@@ -214,6 +214,9 @@ pub enum MoveError {
     IntoItself,
     /// Something with the same name is already in the destination folder.
     Exists(PathBuf),
+    /// The existing destination contains the source, so replacing it would
+    /// dispose of the source too.
+    ContainsSource(PathBuf),
     Io(io::Error),
 }
 
@@ -222,6 +225,7 @@ impl fmt::Display for MoveError {
         match self {
             MoveError::IntoItself => write!(f, "a folder cannot be moved into itself"),
             MoveError::Exists(p) => write!(f, "{} already exists in the destination", display_name(p)),
+            MoveError::ContainsSource(p) => write!(f, "{} contains the item being moved", display_name(p)),
             MoveError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -269,6 +273,9 @@ pub fn move_into(src: &Path, dest_dir: &Path, replace: Option<Disposer<'_>>) -> 
         return Ok(None);
     }
     if exists(&target) {
+        if is_inside(src, &target) {
+            return Err(MoveError::ContainsSource(target));
+        }
         let Some(dispose) = replace else {
             return Err(MoveError::Exists(target));
         };
@@ -373,8 +380,14 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
             copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
         }
         Ok(())
-    } else {
+    } else if meta.is_file() {
         fs::copy(src, dst).map(|_| ())
+    } else {
+        // FIFOs, sockets and devices: opening them can block forever, so refuse.
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("unsupported file type: {}", display_name(src)),
+        ))
     }
 }
 
@@ -737,6 +750,27 @@ mod tests {
     }
 
     #[test]
+    fn move_refuses_to_replace_an_ancestor_of_the_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        // R/a/x/a moved into R would replace R/a, which contains the source.
+        let r = create_dir(tmp.path(), "r").unwrap();
+        let a = create_dir(&r, "a").unwrap();
+        let x = create_dir(&a, "x").unwrap();
+        let src = create_dir(&x, "a").unwrap();
+        create_file(&src, "keep.txt").unwrap();
+        let trashed = std::cell::RefCell::new(Vec::<PathBuf>::new());
+        let dispose = |paths: &[PathBuf]| -> Result<(), String> {
+            trashed.borrow_mut().extend(paths.iter().cloned());
+            Ok(())
+        };
+        assert!(matches!(move_into(&src, &r, Some(&dispose)), Err(MoveError::ContainsSource(_))));
+        // Without Replace the dialog must not be offered either.
+        assert!(matches!(move_into(&src, &r, None), Err(MoveError::ContainsSource(_))));
+        assert!(trashed.borrow().is_empty());
+        assert!(src.join("keep.txt").is_file());
+    }
+
+    #[test]
     fn move_reports_existing_target() {
         let tmp = tempfile::tempdir().unwrap();
         let a = create_file(tmp.path(), "a.txt").unwrap();
@@ -863,6 +897,26 @@ mod tests {
         delete_permanently(&d).unwrap();
         assert!(names(tmp.path()).is_empty());
         assert!(delete_permanently(&f).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn duplicate_refuses_fifos_instead_of_hanging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = create_dir(tmp.path(), "dir").unwrap();
+        create_file(&dir, "file.txt").unwrap();
+        let fifo = dir.join("pipe");
+        assert!(crate::util::command("mkfifo").arg(&fifo).status().unwrap().success());
+        // Opening a FIFO with no writer blocks forever: run off-thread and time out.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let folder = dir.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(duplicate(&folder).is_err());
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)), Ok(true), "duplicate hung or succeeded");
+        // The failed copy is cleaned up.
+        assert!(!exists(&tmp.path().join("dir copy")));
+        assert!(dir.join("file.txt").is_file());
     }
 
     #[cfg(unix)]

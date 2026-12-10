@@ -286,7 +286,12 @@ pub fn delete_to(buf: &Buffer, sel: Selection, to: usize) -> Option<EditPlan> {
 pub fn toggle_comment(buf: &Buffer, sel: Selection, style: &CommentStyle) -> Option<EditPlan> {
     let lines: Vec<usize> = selected_lines(buf, sel).collect();
     let non_blank: Vec<usize> = lines.iter().copied().filter(|&l| !buf.line(l).trim().is_empty()).collect();
-    let indent_len = |l: usize| buf.indent_of(l).len();
+    // Same notion of indent as the `trim*` checks below (Unicode whitespace),
+    // so the edit offsets always land on the token or the first non-space char.
+    let indent_len = |l: usize| {
+        let line = buf.line(l);
+        line.len() - line.trim_start().len()
+    };
     let mut edits = Vec::new();
     if let Some(tok) = style.line {
         if non_blank.is_empty() {
@@ -299,7 +304,7 @@ pub fn toggle_comment(buf: &Buffer, sel: Selection, style: &CommentStyle) -> Opt
         if commented {
             for &l in &non_blank {
                 let at = buf.line_start(l) + indent_len(l);
-                let rest = &buf.text()[at + tok.len()..buf.line_end(l)];
+                let rest = buf.text().get(at + tok.len()..buf.line_end(l)).unwrap_or("");
                 let n = tok.len() + usize::from(rest.starts_with(' '));
                 edits.push((at..at + n, String::new()));
             }
@@ -679,6 +684,21 @@ mod tests {
         // Blank line.
         let (s, _) = run("    ", Selection::caret(4), |b, s| toggle_comment(b, s, &py));
         assert_eq!(s, "    # ");
+    }
+
+    #[test]
+    fn comment_toggle_unicode_indent() {
+        // Unicode whitespace before the token must not split a char or misplace the edit.
+        let rust = CommentStyle { line: Some("//"), block: Some(("/*", "*/")) };
+        let (s, _) = run("\u{3000}// foo", Selection::caret(0), |b, s| toggle_comment(b, s, &rust));
+        assert_eq!(s, "\u{3000}foo");
+        let (s, _) = run("\u{a0}foo", Selection::caret(0), |b, s| toggle_comment(b, s, &rust));
+        assert_eq!(s, "\u{a0}// foo");
+        let css = CommentStyle { line: None, block: Some(("/*", "*/")) };
+        let (s, _) = run("\u{3000}/* a */", Selection::caret(0), |b, s| toggle_comment(b, s, &css));
+        assert_eq!(s, "\u{3000}a");
+        let (s, _) = run("\u{a0}a", Selection::caret(0), |b, s| toggle_comment(b, s, &css));
+        assert_eq!(s, "\u{a0}/* a */");
     }
 
     #[test]
