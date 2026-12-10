@@ -67,12 +67,49 @@ pub enum PaletteResult {
 const MAX_FILES: usize = 100_000;
 const MAX_RESULTS: usize = 200;
 
+/// How long a finished index is reused for the same root.
+const INDEX_TTL: Duration = Duration::from_secs(15);
+
+/// The quick-open file list. `files` always belongs to `root`.
 #[derive(Default)]
 struct FileIndex {
     root: PathBuf,
     files: Vec<String>,
     building: bool,
     built_at: Option<Instant>,
+    /// Incremented for every walk started. Only the newest walk may store its
+    /// result, so a walk of an old root cannot overwrite the current one.
+    generation: u64,
+}
+
+impl FileIndex {
+    /// Start a walk of `root` unless a walk of it is running or the list is
+    /// still fresh. Returns the new walk's generation.
+    fn begin_walk(&mut self, root: &Path, now: Instant) -> Option<u64> {
+        let fresh = self.root == root && self.built_at.is_some_and(|t| now.duration_since(t) < INDEX_TTL);
+        if fresh || (self.building && self.root == root) {
+            return None;
+        }
+        if self.root != root {
+            // Drop the old root's files now: they must not be shown or opened.
+            self.files.clear();
+            self.built_at = None;
+            self.root = root.to_path_buf();
+        }
+        self.generation += 1;
+        self.building = true;
+        Some(self.generation)
+    }
+
+    /// Store the result of walk `generation`. Results of superseded walks are
+    /// ignored.
+    fn finish_walk(&mut self, generation: u64, files: Vec<String>, now: Instant) {
+        if generation == self.generation {
+            self.files = files;
+            self.built_at = Some(now);
+            self.building = false;
+        }
+    }
 }
 
 pub struct Palette {
@@ -112,28 +149,13 @@ impl Palette {
     }
 
     fn ensure_index(&self, root: &Path, egui_ctx: &egui::Context) {
-        let mut idx = self.index.lock();
-        let fresh = idx.root == root
-            && idx.built_at.is_some_and(|t| t.elapsed() < Duration::from_secs(15));
-        if idx.building || fresh {
-            return;
-        }
-        idx.building = true;
-        if idx.root != root {
-            idx.files.clear();
-        }
-        idx.root = root.to_path_buf();
+        let Some(generation) = self.index.lock().begin_walk(root, Instant::now()) else { return };
         let index = self.index.clone();
         let root = root.to_path_buf();
         let ctx = egui_ctx.clone();
         std::thread::spawn(move || {
             let files = walk_files(&root);
-            let mut idx = index.lock();
-            if idx.root == root {
-                idx.files = files;
-                idx.built_at = Some(Instant::now());
-            }
-            idx.building = false;
+            index.lock().finish_walk(generation, files, Instant::now());
             ctx.request_repaint();
         });
     }
@@ -344,5 +366,53 @@ mod tests {
         std::fs::write(d.path().join("target/x"), "").unwrap();
         let f = walk_files(d.path());
         assert_eq!(f, vec![".gitignore".to_string(), "src/main.rs".to_string()]);
+    }
+
+    #[test]
+    fn index_switching_root_during_a_walk_starts_a_new_walk() {
+        let (a, b) = (Path::new("/repo/a"), Path::new("/repo/b"));
+        let now = Instant::now();
+        let mut idx = FileIndex::default();
+        let walk_a = idx.begin_walk(a, now).unwrap();
+        assert_eq!(idx.begin_walk(a, now), None, "same root is already being walked");
+
+        // Switch to B while A is still walking.
+        let walk_b = idx.begin_walk(b, now).expect("new root starts a walk");
+        assert_eq!(idx.root, b);
+        assert!(idx.building);
+
+        // A finishes late: it must not show up as B's list or clear B's walk.
+        idx.finish_walk(walk_a, vec!["a.rs".into()], now);
+        assert!(idx.files.is_empty());
+        assert!(idx.building);
+
+        idx.finish_walk(walk_b, vec!["b.rs".into()], now);
+        assert_eq!(idx.files, vec!["b.rs".to_string()]);
+        assert!(!idx.building);
+        assert_eq!(idx.root, b);
+    }
+
+    #[test]
+    fn index_reuses_fresh_results_only_for_the_same_root() {
+        let (a, b) = (Path::new("/repo/a"), Path::new("/repo/b"));
+        let now = Instant::now();
+        let mut idx = FileIndex::default();
+        let g = idx.begin_walk(a, now).unwrap();
+        idx.finish_walk(g, vec!["a.rs".into()], now);
+        assert_eq!(idx.begin_walk(a, now + Duration::from_secs(1)), None);
+        assert!(idx.begin_walk(a, now + INDEX_TTL).is_some(), "stale after the TTL");
+        assert!(idx.begin_walk(b, now).is_some(), "other root");
+    }
+
+    #[test]
+    fn index_drops_old_files_when_root_changes() {
+        let (a, b) = (Path::new("/repo/a"), Path::new("/repo/b"));
+        let now = Instant::now();
+        let mut idx = FileIndex::default();
+        let g = idx.begin_walk(a, now).unwrap();
+        idx.finish_walk(g, vec!["a.rs".into()], now);
+        idx.begin_walk(b, now).unwrap();
+        assert!(idx.files.is_empty(), "A's files are not shown for B");
+        assert_eq!(idx.built_at, None);
     }
 }
