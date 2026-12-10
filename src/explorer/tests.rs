@@ -33,7 +33,10 @@ impl Harness {
     /// makes a folder), with the root listing already loaded.
     fn new(files: &[&str]) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
+        // The spelling the explorer itself uses: on Windows `canonicalize`
+        // gives a verbatim `\\?\C:\..` path, which `Path` equality treats as
+        // different from the plain `C:\..` the explorer keys its tree by.
+        let root = super::fs_ops::normalize(tmp.path());
         for f in files {
             let path = root.join(f);
             if f.ends_with('/') {
