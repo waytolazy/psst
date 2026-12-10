@@ -862,21 +862,24 @@ impl TerminalPane {
         }
         let mut hover = HoverLink { key, target: None, cells: Vec::new() };
         if let Some(link) = snap.cell(cell.line, cell.col).and_then(|c| c.hyperlink.clone()) {
-            // OSC 8 hyperlink: underline every visible cell of the same link.
-            for row in 0..snap.rows {
-                for col in 0..snap.cols {
-                    if snap.cell(row, col).and_then(|c| c.hyperlink.as_ref()).is_some_and(|h| h.id() == link.id()) {
-                        hover.cells.push((row, col));
+            // OSC 8 hyperlink. A refused target is neither underlined nor clickable.
+            if let Some(target) = url_target(link.uri()) {
+                // Underline every visible cell of the same link.
+                for row in 0..snap.rows {
+                    for col in 0..snap.cols {
+                        if snap.cell(row, col).and_then(|c| c.hyperlink.as_ref()).is_some_and(|h| h.id() == link.id()) {
+                            hover.cells.push((row, col));
+                        }
                     }
                 }
+                hover.target = Some(target);
             }
-            hover.target = Some(url_target(link.uri()));
         } else {
             let (text, map) = snap.logical_line(cell.line);
             if let Some(idx) = map.iter().position(|rc| *rc == (cell.line, cell.col)) {
                 if let Some(l) = links::link_at(&text, idx) {
                     let target = match &l.target {
-                        LinkTarget::Url(u) => Some(url_target(u)),
+                        LinkTarget::Url(u) => url_target(u),
                         LinkTarget::Path { path, line, col } => {
                             let home = dirs::home_dir();
                             links::resolve_path(path, cwd.as_deref(), home.as_deref()).and_then(|p| {
@@ -1013,17 +1016,22 @@ fn block_above(
     v
 }
 
-/// Classify a URL for opening: local `file://` targets open in the app.
-fn url_target(url: &str) -> OpenTarget {
+/// Classify a URL for opening: local `file://` targets open in the app. Other
+/// URLs go to the OS handler only for web and mail schemes, so a hyperlink
+/// cannot launch arbitrary handlers (`ms-msdt:`, `vscode:`, `smb:`) or programs.
+/// `None` means the link must not be opened.
+fn url_target(url: &str) -> Option<OpenTarget> {
     if let Some(path) = links::file_url_to_path(url) {
         if path.is_dir() {
-            return OpenTarget::Dir(path);
+            return Some(OpenTarget::Dir(path));
         }
         if path.is_file() {
-            return OpenTarget::File { path, line: None, col: None };
+            return Some(OpenTarget::File { path, line: None, col: None });
         }
+        return None;
     }
-    OpenTarget::External(url.to_string())
+    let scheme = url::Url::parse(url).ok()?.scheme().to_ascii_lowercase();
+    matches!(scheme.as_str(), "http" | "https" | "mailto").then(|| OpenTarget::External(url.to_string()))
 }
 
 fn open_target(ctx: &mut Ctx, target: OpenTarget) {
@@ -1411,6 +1419,28 @@ mod tests {
             args: vec![],
             kind: ShellKind::Sh,
         }
+    }
+
+    #[test]
+    fn link_targets_allow_only_web_mail_and_existing_files() {
+        for url in ["https://example.com/a?b=1", "http://x.org", "mailto:someone@example.com"] {
+            assert!(matches!(url_target(url), Some(OpenTarget::External(ref u)) if u == url), "{url}");
+        }
+        for url in [
+            "ms-msdt:/id PCWDiagnostic",
+            "search-ms:query=x",
+            "vscode://file/etc/passwd",
+            "smb://server/share",
+            "C:\\Users\\x\\evil.exe",
+            "file:///definitely/not/here/psst-test",
+        ] {
+            assert!(url_target(url).is_none(), "{url} must not be opened");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "x").unwrap();
+        let url = url::Url::from_file_path(&file).unwrap();
+        assert!(matches!(url_target(url.as_str()), Some(OpenTarget::File { .. })));
     }
 
     fn settings() -> Settings {
