@@ -1036,6 +1036,106 @@ mod tests {
         assert_eq!(d.back.iter().filter(|(_, c)| *c == style().gutter_ok).count(), 2);
     }
 
+    /// Feed PTY output through one long-lived processor, like the reader thread.
+    fn feed(t: &mut Term<VoidListener>, p: &mut Processor<StdSyncHandler>, s: &str) {
+        p.advance(t, s.as_bytes());
+    }
+
+    /// Cell-sized rects painted in `color` (block cursors and inverse cells).
+    fn blocks(d: &DrawList, color: Color32) -> Vec<Rect> {
+        let m = metrics();
+        d.back
+            .iter()
+            .chain(&d.front)
+            .filter(|(r, c)| *c == color && r.width() == m.cell.x && r.height() == m.cell.y)
+            .map(|(r, _)| *r)
+            .collect()
+    }
+
+    /// Top-left of cell `(row, col)` with the `draw` origin.
+    fn cell_pos(row: usize, col: usize) -> Pos2 {
+        pos2(10.0 + col as f32 * 8.0, 20.0 + row as f32 * 16.0)
+    }
+
+    #[test]
+    fn hidden_cursor_is_not_drawn_where_the_redraw_left_it() {
+        let mut t = Term::new(Config::default(), &Size(20, 10), VoidListener);
+        let mut p = Processor::<StdSyncHandler>::new();
+        // Hide, then draw in the middle of the screen: the cursor sits there hidden.
+        feed(&mut t, &mut p, "\x1b[?25l\x1b[5;3Hmiddle");
+        let s = snapshot(&t, &pal(), &[], None);
+        assert!(s.cursor.is_none());
+        assert!(blocks(&draw(&s), s.cursor_color).is_empty());
+        // Park at the input line and show: exactly one cursor, at the bottom.
+        feed(&mut t, &mut p, "\x1b[10;4H\x1b[?25h");
+        let s = snapshot(&t, &pal(), &[], None);
+        let c = s.cursor.unwrap();
+        assert_eq!((c.line, c.col), (9, 3));
+        assert_eq!(blocks(&draw(&s), s.cursor_color), vec![Rect::from_min_size(cell_pos(9, 3), metrics().cell)]);
+    }
+
+    #[test]
+    fn synchronized_update_is_drawn_only_when_complete() {
+        let mut t = Term::new(Config::default(), &Size(20, 10), VoidListener);
+        let mut p = Processor::<StdSyncHandler>::new();
+        feed(&mut t, &mut p, "\x1b[10;3H");
+        // A redraw split over several reads: hide, paint mid screen, park, show.
+        feed(&mut t, &mut p, "\x1b[?2026h\x1b[?25l\x1b[5;1Hmid");
+        let s = snapshot(&t, &pal(), &[], None);
+        let c = s.cursor.unwrap();
+        assert_eq!((c.line, c.col), (9, 2), "mid-update frames show the previous state");
+        assert_eq!(s.cell(4, 0).unwrap().c, ' ');
+        feed(&mut t, &mut p, "\x1b[10;6H\x1b[?25h\x1b[?2026l");
+        let s = snapshot(&t, &pal(), &[], None);
+        let c = s.cursor.unwrap();
+        assert_eq!((c.line, c.col), (9, 5));
+        assert_eq!(s.cell(4, 0).unwrap().c, 'm');
+        // An update that leaves the cursor hidden draws none at all.
+        feed(&mut t, &mut p, "\x1b[?2026h\x1b[?25l\x1b[5;9H\x1b[?2026l");
+        assert!(snapshot(&t, &pal(), &[], None).cursor.is_none());
+    }
+
+    #[test]
+    fn expired_synchronized_update_is_flushed() {
+        let mut t = Term::new(Config::default(), &Size(20, 10), VoidListener);
+        let mut p = Processor::<StdSyncHandler>::new();
+        feed(&mut t, &mut p, "\x1b[?2026h\x1b[?25l\x1b[5;1Hmid");
+        assert!(p.sync_timeout().sync_timeout().is_some());
+        // What `TerminalPane::check_sync_timeout` does once the deadline passes.
+        p.stop_sync(&mut t);
+        assert!(p.sync_timeout().sync_timeout().is_none());
+        let s = snapshot(&t, &pal(), &[], None);
+        assert_eq!(s.cell(4, 0).unwrap().c, 'm');
+        assert!(s.cursor.is_none());
+    }
+
+    #[test]
+    fn cursor_follows_the_scrollback_offset() {
+        let mut t = Term::new(Config::default(), &Size(20, 10), VoidListener);
+        let mut p = Processor::<StdSyncHandler>::new();
+        feed(&mut t, &mut p, &"line\r\n".repeat(30));
+        feed(&mut t, &mut p, "\x1b[6;2H");
+        t.scroll_display(alacritty_terminal::grid::Scroll::Delta(3));
+        let c = snapshot(&t, &pal(), &[], None).cursor.unwrap();
+        assert_eq!((c.line, c.col), (8, 1));
+        t.scroll_display(alacritty_terminal::grid::Scroll::Delta(2));
+        assert!(snapshot(&t, &pal(), &[], None).cursor.is_none(), "scrolled below the viewport");
+    }
+
+    #[test]
+    fn tui_fake_cursor_is_the_only_block() {
+        // A TUI that hides the real cursor, draws a reverse-video fake one in
+        // its input line and leaves the real one parked mid screen.
+        let mut t = Term::new(Config::default(), &Size(20, 10), VoidListener);
+        let mut p = Processor::<StdSyncHandler>::new();
+        feed(&mut t, &mut p, "\x1b[?25l\x1b[?2026h\x1b[3;1Hout\x1b[10;1H> \x1b[7m \x1b[27m\x1b[5;10H\x1b[?2026l");
+        let s = snapshot(&t, &pal(), &[], None);
+        assert!(s.cursor.is_none());
+        let fake = s.cell(9, 2).unwrap();
+        assert!(!fake.default_bg);
+        assert_eq!(blocks(&draw(&s), fake.bg), vec![Rect::from_min_size(cell_pos(9, 2), metrics().cell)]);
+    }
+
     #[test]
     fn runs_helper() {
         let keys = [Some(1), Some(1), None, Some(2), Some(2), Some(1)];
