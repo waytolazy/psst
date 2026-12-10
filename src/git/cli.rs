@@ -2,7 +2,6 @@
 //! timeouts, and concise error messages. Every function here blocks, so call
 //! them from background threads only.
 
-use crossbeam_channel::RecvTimeoutError;
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -189,15 +188,13 @@ impl Git {
             });
         }
 
-        let out = match recv_until(&stdout, deadline) {
-            Some(v) => v,
-            None => return Err(kill(&mut child)),
-        };
-        let err = match recv_until(&stderr, deadline) {
-            Some(v) => v,
-            None => return Err(kill(&mut child)),
-        };
+        // The reader threads drain both pipes while we wait for git to exit.
         let status = wait_until(&mut child, deadline)?;
+        // git has exited. A detached grandchild may still hold the pipes open;
+        // keep what arrived within the grace period instead of failing.
+        let grace_end = Instant::now() + PIPE_GRACE;
+        let out = collect_pipe(&stdout, grace_end);
+        let err = collect_pipe(&stderr, grace_end);
         Ok(GitOutput { status, stdout: out, stderr: err })
     }
 
@@ -235,42 +232,48 @@ fn spawn_error(e: std::io::Error) -> GitError {
     }
 }
 
+/// Output chunks from a pipe reader thread; the channel disconnects at end of file.
 type PipeRx = crossbeam_channel::Receiver<Vec<u8>>;
 
+/// Drain `pipe` on a thread, sending chunks as they arrive. A pipe that is
+/// absent (or whose thread cannot start) reads as empty.
 fn read_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> PipeRx {
-    let (tx, rx) = crossbeam_channel::bounded(1);
-    match pipe {
-        Some(mut p) => {
-            let spawned = std::thread::Builder::new().name("git-pipe".into()).spawn(move || {
-                let mut buf = Vec::new();
-                let _ = p.read_to_end(&mut buf);
-                let _ = tx.send(buf);
-            });
-            if spawned.is_err() {
-                // The closure (and with it `tx`) was dropped: treated as empty below.
+    let (tx, rx) = crossbeam_channel::unbounded();
+    if let Some(mut p) = pipe {
+        // If the thread cannot start, `tx` is dropped and the pipe reads as empty.
+        let _ = std::thread::Builder::new().name("git-pipe".into()).spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match p.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send(buf[..n].to_vec()).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
             }
-        }
-        None => {
-            let _ = tx.send(Vec::new());
-        }
+        });
     }
     rx
 }
 
-/// Receive a pipe's contents, waiting at most until `deadline`.
-/// `None` = timed out.
-fn recv_until(rx: &PipeRx, deadline: Instant) -> Option<Vec<u8>> {
-    let left = deadline.saturating_duration_since(Instant::now());
-    match rx.recv_timeout(left) {
-        Ok(v) => Some(v),
-        Err(RecvTimeoutError::Disconnected) => Some(Vec::new()),
-        Err(RecvTimeoutError::Timeout) => None,
+/// Collect a pipe's output until it closes or `until` passes, whichever is first.
+/// Output still pending at `until` is dropped.
+fn collect_pipe(rx: &PipeRx, until: Instant) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(chunk) => out.extend_from_slice(&chunk),
+            // End of file, or the grace period is over.
+            Err(_) => return out,
+        }
     }
 }
 
 fn wait_until(child: &mut Child, deadline: Instant) -> Result<ExitStatus, GitError> {
-    // Both pipes are closed, so git has exited or is about to.
-    let deadline = deadline.max(Instant::now() + PIPE_GRACE);
     let mut nap = Duration::from_millis(1);
     loop {
         match child.try_wait() {
@@ -617,6 +620,21 @@ mod tests {
         assert!(matches!(err, GitError::Failed(_)));
         let gone = Git::new(dir.path().join("gone")).run(["status"]).unwrap_err();
         assert!(matches!(gone, GitError::Failed(ref m) if m.starts_with("Folder not found")), "{gone:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn successful_command_is_not_timed_out_by_a_background_grandchild() {
+        let dir = tempfile::tempdir().unwrap();
+        let g = testutil::init_repo(dir.path());
+        // The shell exits at once, but its background `sleep` keeps the pipes open.
+        g.run(["config", "alias.bg", "!sh -c 'sleep 30 &'; echo ok"]).unwrap();
+        let t = Instant::now();
+        let out = g.clone().timeout(Duration::from_secs(2)).output(["bg"], None);
+        let out = out.expect("exit status 0 must count as success");
+        assert!(out.status.success());
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
+        assert!(t.elapsed() < Duration::from_secs(15), "waited for the grandchild: {:?}", t.elapsed());
     }
 
     #[cfg(unix)]
