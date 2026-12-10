@@ -41,6 +41,8 @@ impl SpacesFile {
             }
             Err(e) => {
                 log::warn!("invalid spaces file: {e}");
+                // Keep the original: the next save replaces spaces.json.
+                let _ = std::fs::copy(path, path.with_extension("json.bak"));
                 Self::default()
             }
         }
@@ -92,6 +94,7 @@ mod tests {
         assert_eq!(back.spaces, f.spaces);
         std::fs::write(&p, "garbage").unwrap();
         assert_eq!(SpacesFile::load_from(&p), SpacesFile::default());
+        assert_eq!(std::fs::read_to_string(dir.path().join("spaces.json.bak")).unwrap(), "garbage");
     }
 
     #[test]
