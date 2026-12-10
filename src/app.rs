@@ -423,6 +423,7 @@ impl PsstApp {
             return;
         }
         let mut sp = self.spaces.remove(i);
+        shift_queued_spaces(&mut self.spawn_queue, &mut self.spawn_first, i);
         close_space_panes(&mut sp, &mut self.lsp);
         if self.active_space >= self.spaces.len() || self.active_space > i {
             self.active_space = self.active_space.saturating_sub(1);
@@ -1531,6 +1532,19 @@ impl PsstApp {
     }
 }
 
+/// Remove the queued jobs of closed space `closed` and renumber later ones.
+fn shift_queued_spaces(queue: &mut VecDeque<PendingAgentTab>, first: &mut Option<(usize, PaneId)>, closed: usize) {
+    queue.retain(|j| j.space != closed);
+    for j in queue.iter_mut().filter(|j| j.space > closed) {
+        j.space -= 1;
+    }
+    match first {
+        Some((s, _)) if *s == closed => *first = None,
+        Some((s, _)) if *s > closed => *s -= 1,
+        _ => {}
+    }
+}
+
 fn load_bg_image(ctx: &egui::Context, path: &Path, blur: u32) -> Option<egui::TextureHandle> {
     let img = image::open(path).ok()?;
     // Downscale huge images first: blur cost and VRAM.
@@ -1831,5 +1845,40 @@ impl eframe::App for PsstApp {
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         self.theme.bg.0.to_normalized_gamma_f32()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::AGENTS;
+
+    fn job(space: usize, index: usize) -> PendingAgentTab {
+        PendingAgentTab {
+            space,
+            agent: AGENTS[0],
+            command: String::new(),
+            cwd: PathBuf::new(),
+            index,
+            count: 3,
+        }
+    }
+
+    #[test]
+    fn closing_a_space_remaps_queued_jobs() {
+        let mut q: VecDeque<_> = [job(1, 1), job(1, 2), job(2, 1)].into();
+        let mut first = Some((1, 7));
+        shift_queued_spaces(&mut q, &mut first, 0);
+        assert_eq!(q.iter().map(|j| j.space).collect::<Vec<_>>(), [0, 0, 1]);
+        assert_eq!(first.map(|f| f.0), Some(0));
+    }
+
+    #[test]
+    fn closing_the_target_space_drops_its_jobs() {
+        let mut q: VecDeque<_> = [job(1, 1), job(2, 1)].into();
+        let mut first = Some((1, 7));
+        shift_queued_spaces(&mut q, &mut first, 1);
+        assert_eq!(q.iter().map(|j| j.space).collect::<Vec<_>>(), [1]);
+        assert!(first.is_none());
     }
 }
