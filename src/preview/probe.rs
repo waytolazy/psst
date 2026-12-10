@@ -43,8 +43,12 @@ pub enum Reach {
 }
 
 /// Blocking check: does a TCP connection to `target` succeed within `timeout`
-/// (per resolved address)?
+/// (per resolved address)? An empty host is never reachable: Windows would
+/// otherwise resolve it to the local machine.
 pub fn tcp_reachable(target: &Target, timeout: Duration) -> bool {
+    if target.host.is_empty() {
+        return false;
+    }
     let Ok(addrs) = (target.host.as_str(), target.port).to_socket_addrs() else {
         return false;
     };
