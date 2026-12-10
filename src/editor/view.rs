@@ -5,7 +5,7 @@
 //! Only visible rows are laid out each frame; egui caches the row galleys, so
 //! large files stay smooth even in debug builds.
 
-use super::buffer::{floor_boundary, is_word_char, next_boundary, prev_boundary, Document, EditKind, Selection};
+use super::buffer::{floor_boundary, is_word_char, next_boundary, normalize_newlines, prev_boundary, Document, EditKind, Selection};
 use super::find::{self, FindState};
 use super::highlight::{self, LineHighlighter};
 use super::lang::{self, CommentStyle};
@@ -708,7 +708,7 @@ impl TextEditor {
         if !self.editable() || s.is_empty() {
             return;
         }
-        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        let s = normalize_newlines(s);
         let r = self.doc.sel.range();
         let caret = r.start + s.len();
         self.doc.apply(vec![(r, s)], Selection::caret(caret), kind, now);
@@ -906,7 +906,8 @@ impl TextEditor {
         let keys: Vec<VimKey> = match ev {
             Event::Text(t) if mode == Mode::Insert && !in_cmdline => vec![VimKey::Text(t.clone())],
             Event::Text(t) => t.chars().filter(|c| !c.is_control()).map(VimKey::Char).collect(),
-            Event::Paste(t) if mode == Mode::Insert => vec![VimKey::Text(t.clone())],
+            // Normalized here so a recorded insert (replayed by `.`) never carries CR.
+            Event::Paste(t) if mode == Mode::Insert => vec![VimKey::Text(normalize_newlines(t))],
             Event::Paste(t) if in_cmdline => vec![VimKey::Text(t.replace(['\n', '\r'], " "))],
             Event::Ime(egui::ImeEvent::Commit(t)) if mode == Mode::Insert => vec![VimKey::Text(t.clone())],
             Event::Key { key, pressed: true, modifiers: m, .. } => {

@@ -47,6 +47,15 @@ pub fn floor_boundary(text: &str, i: usize) -> usize {
     i
 }
 
+/// Convert CRLF and lone CR line endings to LF (the buffer is LF-only).
+pub fn normalize_newlines(s: &str) -> String {
+    if s.contains('\r') {
+        s.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        s.to_owned()
+    }
+}
+
 /// Boundary of the char after the one starting at `i` (or `text.len()`).
 pub fn next_boundary(text: &str, i: usize) -> usize {
     let i = floor_boundary(text, i);
@@ -494,6 +503,12 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_newlines_to_lf() {
+        assert_eq!(normalize_newlines("a\r\nb\rc\n"), "a\nb\nc\n");
+        assert_eq!(normalize_newlines("plain"), "plain");
+    }
 
     #[test]
     fn line_index() {
