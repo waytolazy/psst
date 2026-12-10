@@ -236,7 +236,8 @@ fn unix_profiles(
 }
 
 /// `$SHELL` if it names a usable shell.
-#[cfg(any(unix, test))]
+/// Unix only: the value must be an absolute Unix path.
+#[cfg(unix)]
 fn shell_from_env(
     value: Option<std::ffi::OsString>,
     exists: &dyn Fn(&Path) -> bool,
@@ -537,6 +538,7 @@ mod tests {
         assert_eq!(parse_etc_shells(""), paths(&[]));
     }
 
+    #[cfg(unix)]
     #[test]
     fn shell_env_validation() {
         let yes = |_: &Path| true;

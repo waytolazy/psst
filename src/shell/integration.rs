@@ -758,7 +758,9 @@ pub(crate) mod tests {
         let fish = profile("/opt/homebrew/bin/fish", &["-l"], ShellKind::Fish);
         let spec = host.prepare(&fish, None, true, Some("cargo run"));
         let script = host.script_root.join("fish").join("psst.fish");
-        let source = format!("source '{}'", script.to_str().unwrap().replace('\'', "\\'"));
+        // fish single quotes escape `\` and `'` (Windows paths have both).
+        let escaped = script.to_str().unwrap().replace('\\', "\\\\").replace('\'', "\\'");
+        let source = format!("source '{escaped}'");
         assert_eq!(spec.args, ["-l", "--init-command", source.as_str()]);
         assert_eq!(env_of(&spec, INIT_COMMAND_VAR), Some("cargo run"));
         assert_eq!(spec.pending_input, None);
@@ -1094,7 +1096,8 @@ pub(crate) mod tests {
         host.fallback = Some(fallback.clone());
         let spec = host.prepare(&fish, None, true, None);
         assert!(
-            spec.args[1].contains(fallback.to_str().unwrap()),
+            // fish-quoted, so Windows backslashes come doubled.
+            spec.args[1].contains(&fallback.to_str().unwrap().replace('\\', "\\\\")),
             "{:?}",
             spec.args
         );

@@ -8,7 +8,6 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -154,8 +153,11 @@ pub struct Tree {
     anchor: Option<Arc<Path>>,
 }
 
+/// Path equality by components, so `C:\r\a` and `C:\r/a` (a joined path vs.
+/// a listed one on Windows, where both separators are valid) are the same.
+/// `Path`'s `Hash` agrees with this, so map lookups by `&Path` do too.
 fn same(a: &Path, b: &Path) -> bool {
-    a.as_os_str() == b.as_os_str()
+    a == b
 }
 
 /// Lowercase-insensitive prefix test without allocating.
@@ -254,13 +256,12 @@ impl Tree {
         if self.selected.is_empty() && self.cursor.is_none() && self.anchor.is_none() {
             return;
         }
-        let visible: HashSet<&OsStr> =
-            self.rows.iter().filter_map(Row::entry).map(|e| e.path.as_os_str()).collect();
-        self.selected.retain(|p| visible.contains(p.as_os_str()));
-        if self.cursor.as_ref().is_some_and(|p| !visible.contains(p.as_os_str())) {
+        let visible: HashSet<&Path> = self.rows.iter().filter_map(Row::entry).map(|e| &*e.path).collect();
+        self.selected.retain(|p| visible.contains(&**p));
+        if self.cursor.as_ref().is_some_and(|p| !visible.contains(&**p)) {
             self.cursor = None;
         }
-        if self.anchor.as_ref().is_some_and(|p| !visible.contains(p.as_os_str())) {
+        if self.anchor.as_ref().is_some_and(|p| !visible.contains(&**p)) {
             self.anchor = None;
         }
     }
@@ -378,13 +379,15 @@ impl Tree {
     /// Collapse everything and forget all cached listings except the root's.
     pub fn collapse_all(&mut self) {
         let root = self.root.clone();
+        // Reuse the row's own path so it keeps the listing's spelling.
         let top = |p: &Arc<Path>| -> Option<Arc<Path>> {
             let first = p.strip_prefix(&root).ok()?.components().next()?;
-            Some(Arc::from(root.join(first)))
+            Some(self.shared(&root.join(first)))
         };
-        self.selected = self.selected.iter().filter_map(top).collect();
-        self.cursor = self.cursor.as_ref().and_then(top);
-        self.anchor = self.anchor.as_ref().and_then(top);
+        let selected = self.selected.iter().filter_map(top).collect();
+        let cursor = self.cursor.as_ref().and_then(top);
+        let anchor = self.anchor.as_ref().and_then(top);
+        (self.selected, self.cursor, self.anchor) = (selected, cursor, anchor);
         self.expanded.clear();
         self.dirs.retain(|p, _| same(p, &root));
         self.dirty = true;
@@ -478,12 +481,12 @@ impl Tree {
         };
 
         // name -> is_dir of the new listing.
-        let now: HashMap<&OsStr, bool> = entries.iter().map(|e| (e.path.as_os_str(), e.is_dir)).collect();
+        let now: HashMap<&Path, bool> = entries.iter().map(|e| (&*e.path, e.is_dir)).collect();
         // `p` (at or below `dir`) no longer exists: its entry is gone, or `p`
         // is inside something that is not a folder any more.
         let lost = |p: &Path| -> bool {
             match Self::child_towards(dir, p) {
-                Some(child) => match now.get(child.as_os_str()) {
+                Some(child) => match now.get(child.as_path()) {
                     None => true,
                     Some(is_dir) => !is_dir && !same(&child, p),
                 },
@@ -528,7 +531,7 @@ impl Tree {
 
         // Forget folders that vanished or turned into files.
         let no_longer_a_dir = |p: &Path| -> bool {
-            Self::child_towards(dir, p).is_some_and(|child| now.get(child.as_os_str()) != Some(&true))
+            Self::child_towards(dir, p).is_some_and(|child| now.get(child.as_path()) != Some(&true))
         };
         let gone: Vec<PathBuf> =
             self.dirs.keys().chain(self.expanded.iter()).filter(|p| no_longer_a_dir(p)).cloned().collect();
@@ -1389,6 +1392,23 @@ mod tests {
         // While the root itself is loading the answer is "not yet".
         let mut t = Tree::new(p("/r"));
         assert_eq!(t.reveal(Path::new("/r/x")), Reveal::Pending);
+    }
+
+    /// Windows accepts both separators, so a path joined by the tree
+    /// (`C:\r\a`) and one from a listing or the user (`C:/r/a`) must match.
+    #[cfg(windows)]
+    #[test]
+    fn mixed_separators_name_the_same_entry() {
+        let mut t = Tree::new(p(r"C:\r"));
+        t.apply_listing(Path::new(r"C:\r"), Ok(vec![entry("C:/r/a", true), entry(r"C:\r\f.txt", false)]));
+        t.expand(Path::new(r"C:\r\a"));
+        t.apply_listing(Path::new("C:/r/a"), Ok(vec![entry(r"C:\r\a\x", false)]));
+        assert_eq!(t.reveal(Path::new("C:/r/a/x")), Reveal::Done);
+        t.apply_listing(Path::new(r"C:\r"), Ok(vec![entry(r"C:\r\a", true), entry("C:/r/f.txt", false)]));
+        t.refresh();
+        assert!(t.is_expanded(Path::new("C:/r/a")));
+        assert_eq!(t.selection_len(), 1);
+        assert_eq!(cursor(&t).as_deref(), Some(r"C:\r\a\x"));
     }
 
     #[test]
