@@ -62,6 +62,11 @@ struct PendingAgentTab {
     count: usize,
 }
 
+struct BgPending {
+    key: (PathBuf, u32),
+    rx: std::sync::mpsc::Receiver<Option<egui::ColorImage>>,
+}
+
 struct BgImage {
     key: (PathBuf, u32),
     tex: Option<egui::TextureHandle>,
@@ -96,6 +101,8 @@ pub struct PsstApp {
     profiles: Vec<ShellProfile>,
     dev_servers_seen: HashSet<String>,
     bg: Option<BgImage>,
+    /// Background image being decoded on a worker thread.
+    bg_pending: Option<BgPending>,
     /// False when this run did not load `spaces.json` (folder argument):
     /// saving would replace the stored spaces with this run's single one.
     persist_spaces: bool,
@@ -214,6 +221,7 @@ impl PsstApp {
             profiles,
             dev_servers_seen: HashSet::new(),
             bg: None,
+            bg_pending: None,
             persist_spaces: cwd_root.is_none(),
             cmds: Vec::new(),
             last_save: Instant::now(),
@@ -1508,12 +1516,33 @@ impl PsstApp {
     fn paint_background(&mut self, ui: &egui::Ui) {
         let Some(path) = self.theme.background_image.clone() else { return };
         let key = (path.clone(), self.theme.background_blur.max(0.0) as u32);
-        if self.bg.as_ref().is_none_or(|b| b.key != key) {
-            let tex = load_bg_image(ui.ctx(), &path, key.1);
-            if tex.is_none() {
-                self.notify(NotifyKind::Warning, format!("Cannot load background image {}", path.display()));
+        if let Some(p) = &self.bg_pending {
+            use std::sync::mpsc::TryRecvError;
+            let result = match p.rx.try_recv() {
+                Ok(img) => Some(img),
+                Err(TryRecvError::Disconnected) => Some(None),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(img) = result {
+                if let Some(p) = self.bg_pending.take().filter(|p| p.key == key) {
+                    let tex = img.map(|ci| ui.ctx().load_texture("bg-image", ci, egui::TextureOptions::LINEAR));
+                    if tex.is_none() {
+                        self.notify(NotifyKind::Warning, format!("Cannot load background image {}", path.display()));
+                    }
+                    self.bg = Some(BgImage { key: p.key, tex });
+                }
             }
-            self.bg = Some(BgImage { key, tex });
+        }
+        // Keep painting the previous texture while the new one decodes.
+        let wanted = self.bg.as_ref().is_none_or(|b| b.key != key) && self.bg_pending.as_ref().is_none_or(|p| p.key != key);
+        if wanted {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (p, blur, ctx) = (path.clone(), key.1, ui.ctx().clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(decode_bg_image(&p, blur));
+                ctx.request_repaint();
+            });
+            self.bg_pending = Some(BgPending { key, rx });
         }
         if let Some(tex) = self.bg.as_ref().and_then(|b| b.tex.as_ref()) {
             let screen = ui.ctx().content_rect();
@@ -1545,14 +1574,14 @@ fn shift_queued_spaces(queue: &mut VecDeque<PendingAgentTab>, first: &mut Option
     }
 }
 
-fn load_bg_image(ctx: &egui::Context, path: &Path, blur: u32) -> Option<egui::TextureHandle> {
+/// Decode, downscale and blur a background image (slow: run off the UI thread).
+fn decode_bg_image(path: &Path, blur: u32) -> Option<egui::ColorImage> {
     let img = image::open(path).ok()?;
     // Downscale huge images first: blur cost and VRAM.
     let img = if img.width() > 2560 || img.height() > 2560 { img.thumbnail(2560, 2560) } else { img };
     let img = if blur > 0 { img.blur(blur as f32) } else { img };
     let rgba = img.to_rgba8();
-    let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
-    Some(ctx.load_texture("bg-image", ci, egui::TextureOptions::LINEAR))
+    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
 }
 
 /// Close every pane of a space, telling the LSP about closed documents.
@@ -1880,5 +1909,17 @@ mod tests {
         shift_queued_spaces(&mut q, &mut first, 1);
         assert_eq!(q.iter().map(|j| j.space).collect::<Vec<_>>(), [1]);
         assert!(first.is_none());
+    }
+
+    #[test]
+    fn decode_bg_image_downscales_and_rejects_garbage() {
+        let dir = tempfile::tempdir().unwrap();
+        let big = dir.path().join("big.png");
+        image::RgbaImage::new(3000, 10).save(&big).unwrap();
+        let ci = decode_bg_image(&big, 2).unwrap();
+        assert!(ci.resolution()[0] <= 2560);
+        let bad = dir.path().join("bad.png");
+        std::fs::write(&bad, b"nope").unwrap();
+        assert!(decode_bg_image(&bad, 0).is_none());
     }
 }
