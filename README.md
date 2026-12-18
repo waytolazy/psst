@@ -83,6 +83,19 @@ fully off, with crisp white and gray text.
 
 On Windows and Linux, app shortcuts use Ctrl+**Shift**, so plain Ctrl+letter always reaches your shell.
 
+## Memory
+
+Measured on 18 Dec 2026 on an 8 GB M3 MacBook (macOS 26.6) with `footprint`, which reports the same number as Activity Monitor's Memory column. Each total is the app plus any helper processes macOS assigns to it; shells and the programs running in them are not counted. Fresh window with one zsh, default settings, two rounds.
+
+| | Psst | Terax | Ghostty | Terminal.app |
+|---|---|---|---|---|
+| Idle, 15 s after launch | 276 MB | 233 MB | 189 MB | 58 MB |
+| After printing 500,000 lines | 302 MB | 236 MB | 190 MB | 64 MB |
+
+- Each app keeps its default scrollback. Psst's is 10,000 lines.
+- Psst and Terax are terminal-first workspaces. Ghostty and Terminal.app are terminals only.
+- **Everyday use:** my own Psst window with two shells running AI agents, sampled every 10 s for 5 minutes: 167 to 266 MB, 177 MB on average, and a 287 MB peak after an hour.
+
 ## Install
 
 Download the build for your OS from the latest
